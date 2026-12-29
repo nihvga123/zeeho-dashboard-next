@@ -150,6 +150,8 @@ android {
             initWith(getByName("ship"))
             applicationIdSuffix = ".test"
             isDebuggable = false
+            // 个人定制版：与官方包并存（.test 后缀），有正式签名配置时用它，保证后续可覆盖升级。
+            signingConfig = if (hasSigning) signingConfigs.getByName("release") else signingConfigs.getByName("debug")
             resValue("string", "app_name_variant", "几何面板 KMP Profile")
         }
         release {
