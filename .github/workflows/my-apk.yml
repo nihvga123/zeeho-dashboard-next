@@ -47,12 +47,12 @@ jobs:
           done
           umask 077
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
-      - name: Build signed release APK
-        run: bash app-shell/gradlew -p app-shell :webnext:assembleRelease --console=plain --no-configuration-cache -x :webnext:lintVitalRelease
+      - name: Build signed profile APK (.test package, coexists with official)
+        run: bash app-shell/gradlew -p app-shell :webnext:assembleProfile --console=plain --no-configuration-cache -x :webnext:lintVitalProfile
       - name: Verify signature
         run: |
           set -euo pipefail
-          apk='app-shell/webnext/build/outputs/apk/release/webnext-release.apk'
+          apk='app-shell/webnext/build/outputs/apk/profile/webnext-profile.apk'
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v6
@@ -60,16 +60,16 @@ jobs:
           name: zeeho-apk
           retention-days: 30
           if-no-files-found: error
-          path: app-shell/webnext/build/outputs/apk/release/*.apk
+          path: app-shell/webnext/build/outputs/apk/profile/*.apk
       - name: Publish APK to Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="apk-${{ github.run_number }}"
-          gh release create "$tag" app-shell/webnext/build/outputs/apk/release/*.apk \
+          gh release create "$tag" app-shell/webnext/build/outputs/apk/profile/*.apk \
             --title "极核面板 APK · 构建 ${{ github.run_number }}" \
-            --notes "自动构建产物。包名 io.github.lswlc33.zeehocoui，固定签名，可直接覆盖升级。提交 ${{ github.sha }}。"
+            --notes "自动构建产物。包名 io.github.lswlc33.zeehocoui.test（与官方包并存），固定签名，可直接覆盖升级。提交 ${{ github.sha }}。"
       - name: Remove signing key
         if: always()
         run: rm -f -- "${ANDROID_KEYSTORE_FILE:-/nonexistent}"
