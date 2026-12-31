@@ -21,6 +21,15 @@ package io.github.lswlc33.zeehowebnext
 
 import kotlin.math.abs
 
+/** 写指令等回执的时限与重试次数；默认 3 秒、不重试，与既有家族的行为一致。 */
+class ExternalWriteAckPolicy(val timeoutMs: Long = 3_000L, val retries: Int = 0)
+
+/** 一条通知的处理结果：新读数，以及这条通知是否命中在途写指令的回执。 */
+class ExternalNotificationResult(
+    val readings: List<ExternalReading> = emptyList(),
+    val ack: ExternalWriteOutcome? = null,
+)
+
 /** 只包含读取命令。每次换连接须创建新实例或 reset；调用由独立 BLE 会话串行化。 */
 interface ExternalDeviceProtocol {
     fun initialFrames(): List<ByteArray>
@@ -28,8 +37,24 @@ interface ExternalDeviceProtocol {
     fun onNotification(bytes: ByteArray): List<ExternalReading>
     fun reset()
 
+    /** 控制器两次取新帧之间的间隔；默认 1 秒。 */
+    val pollIntervalMs: Long get() = 1_000L
+
+    /** 写指令的回执策略；没有可核对回执的协议保持默认值。 */
+    val writeAckPolicy: ExternalWriteAckPolicy get() = ExternalWriteAckPolicy()
+
+    /**
+     * 处理一条通知，并在同一条数据流上判定写回执。
+     * 需要自己分帧的协议（如贝瓦充电器）重写它，保证分帧只做一次；默认只解析读数、不认回执。
+     */
+    fun consume(notification: ByteArray, awaiting: ByteArray?): ExternalNotificationResult =
+        ExternalNotificationResult(onNotification(notification))
+
+    /** 一条写指令已经真正写到 GATT（不是排进队列）；协议可据此启动自己的回执与回读逻辑。 */
+    fun onWriteDispatched(frame: ByteArray) {}
+
     companion object {
-        fun forFamily(family: ExternalFamily, secret: String? = null): ExternalDeviceProtocol? = when (family) {
+        fun forFamily(family: ExternalFamily, secret: String? = null, address: String? = null): ExternalDeviceProtocol? = when (family) {
             ExternalFamily.ANT -> AntExternalProtocol()
             ExternalFamily.YANYANG -> YanYangExternalProtocol()
             ExternalFamily.JBD, ExternalFamily.GUOXUAN -> JbdExternalProtocol()
@@ -38,8 +63,112 @@ interface ExternalDeviceProtocol {
             ExternalFamily.MINGTANG -> MingtangExternalProtocol()
             ExternalFamily.LANBAO -> LanBaoExternalProtocol(secret)
             ExternalFamily.LUXING -> LuXingExternalProtocol()
+            ExternalFamily.CHIAJOU -> ChiajouSession()
+            ExternalFamily.LIDE -> LideExternalProtocol(address)
+            ExternalFamily.BEIWA -> BeiwaProtocol()
             else -> null
         }
+    }
+}
+
+/**
+ * 里德计量模块（电池e管家）。帧：`LSD` + 0A 0D + 方向(00 读 / 10 写) + 指令2B + 长度2B + 数据 + 校验2B + 0D 0A，
+ * 校验为从头到数据末的字节累加和。整机信息用 0x0000，单体电压用 0x0001，两者交替轮询。
+ * 温度原始值为 0.1K 偏移 273.1K；电流为有符号 32 位、0.001A；电压 0.01V。
+ */
+private class LideExternalProtocol(private val address: String? = null) : ExternalDeviceProtocol {
+    private val buffer = ExternalFrameBuffer(420,
+        length = { b, at, n ->
+            when {
+                b.u8(at) != 0x4C -> -1
+                n >= 2 && b.u8(at + 1) != 0x53 -> -1
+                n >= 3 && b.u8(at + 2) != 0x44 -> -1
+                n < 10 -> 0
+                else -> {
+                    val declared = ((b.u8(at + 8) shl 8) or b.u8(at + 9)).coerceIn(0, 300)
+                    val short = 14 + declared
+                    // 设备回包比请求多两字节；两种长度都以 0D 0A 结尾才接纳。
+                    if (n >= short && b.u8(at + short - 2) == 0x0D && b.u8(at + short - 1) == 0x0A) short
+                    else 16 + declared
+                }
+            }
+        },
+        valid = { b, at, n -> n >= 14 && b.u8(at + n - 2) == 0x0D && b.u8(at + n - 1) == 0x0A },
+    )
+    private var poll = 0
+
+    /** 诊断日志：与控制器 [step] 前缀保持一致，便于按步骤串联限速调试。 */
+    private fun log(step: String, detail: String) {
+        android.util.Log.d("ExternalGatt", "[$step] family=LIDE addr=${address?.takeLast(5).orEmpty()} $detail")
+    }
+
+    override fun initialFrames(): List<ByteArray> {
+        val frame = request(0x0000)
+        log("[9] send", "frame=${frame.hexPreview()} type=INIT opcode=0000")
+        return listOf(frame)
+    }
+    override fun nextPollFrames(): List<ByteArray> {
+        poll = (poll + 1) % 3
+        val opcode = if (poll == 0) 0x0001 else 0x0000
+        val frame = request(opcode)
+        log("[9] send", "frame=${frame.hexPreview()} type=POLL opcode=${"%04x".format(opcode)}")
+        return listOf(frame)
+    }
+    override fun reset() { buffer.reset(); poll = 0 }
+
+    override fun onNotification(bytes: ByteArray): List<ExternalReading> {
+        log("[11] notify", "len=${bytes.size} hex=${bytes.hexPreview(64)}")
+        val frames = buffer.feed(bytes)
+        val readings = frames.mapNotNull { frame ->
+            val opcode = (frame.u8(6) shl 8) or frame.u8(7)
+            val length = (frame.u8(8) shl 8) or frame.u8(9)
+            if (frame.u8(5) != 0 || length <= 0) return@mapNotNull null
+            when (opcode) {
+                0x0000 -> if (length >= 96 && frame.size >= 106) infoReading(frame) else null
+                // 0x0001 单体电压帧的字段偏移在这批固件上对不上，算出来的压差是错的（例如 2583mV），
+                // 因此不再解析、也不再往界面送压差；帧照常接收，只是丢弃。
+                0x0001 -> null
+                else -> null
+            }
+        }
+        log("[11] notify parsed", "frames=${frames.size} readings=${readings.size}")
+        return readings
+    }
+
+    /** 0x0000：总压、电流、SOC、4 路温度、剩余/循环容量、循环次数、SOH、工作状态。 */
+    private fun infoReading(f: ByteArray): ExternalReading {
+        val voltage = f.be16(10) / 100.0
+        val current = f.be32(12) / 1000.0
+        val temperature = ((f.be16(24) - 2731) / 10.0)
+        val soc = f.u8(40).takeIf { it in 0..100 }
+        // 状态只认电流方向：正=充电、负=放电、接近 0 才是静置。
+        // 里德的 MOS 位偏移在不同固件上不一致，按它判会把充电中的电池显示成静置。
+        val charge = when {
+            current > 0.3 -> ExternalChargeState.CHARGING
+            current < -0.3 -> ExternalChargeState.DISCHARGING
+            else -> ExternalChargeState.IDLE
+        }
+        return ExternalReading(
+            voltage = voltage.takeIf { it in 0.0..1000.0 },
+            current = current.takeIf { kotlin.math.abs(it) <= 10_000.0 },
+            power = (voltage * current).takeIf { kotlin.math.abs(it) <= 10_000_000.0 },
+            temperature = temperature.takeIf { it in -100.0..250.0 },
+            soc = soc,
+            chargeState = charge,
+        )
+    }
+
+    private fun request(opcode: Int): ByteArray {
+        val frame = ByteArray(14)
+        frame[0] = 0x4C; frame[1] = 0x53; frame[2] = 0x44
+        frame[3] = 0x0A; frame[4] = 0x0D
+        frame[5] = 0x00
+        frame[6] = (opcode ushr 8).toByte(); frame[7] = opcode.toByte()
+        frame[8] = 0; frame[9] = 0
+        val sum = frame.take(10).sumOf { it.toInt() and 0xFF }
+        frame[10] = (sum ushr 8).toByte(); frame[11] = sum.toByte()
+        frame[12] = 0x0D; frame[13] = 0x0A
+        return frame
     }
 }
 
@@ -88,6 +217,7 @@ private fun ByteArray.be16(at: Int): Int = (u8(at) shl 8) or u8(at + 1)
 private fun ByteArray.le32(at: Int): Int = le16(at) or (le16(at + 2) shl 16)
 private fun ByteArray.be32(at: Int): Int = (be16(at) shl 16) or be16(at + 2)
 private fun ByteArray.ule32(at: Int): Long = le32(at).toLong() and 0xFFFFFFFFL
+private fun ByteArray.hexPreview(limit: Int = size): String = take(limit).joinToString("") { "%02x".format(it.toInt() and 0xFF) }
 private fun crc(bytes: ByteArray, from: Int, to: Int, polynomial: Int = 0xA001): Int {
     var result = 0xFFFF
     for (index in from until to) {
@@ -335,7 +465,12 @@ private class JbdExternalProtocol : ExternalDeviceProtocol {
                 val voltage = data.be16(0) / 100.0
                 val current = -data.be16(2).toShort().toDouble() * (if (data.u8(20) and 0x80 != 0) 0.1 else 0.01)
                 val temperatures = List(data.u8(22)) { data.be16(23 + it * 2) }.filter { it != 0 && it != 0xFFFF }.map { (it - 2731) / 10.0 }
-                ExternalReading(voltage = voltage, current = current, power = voltage * current, temperature = maxTemperature(temperatures), chargeState = state(current, 0.01))
+                // 经典版 0x03：19 电量 %，12–13 均衡电流（0xFFFF 表示未均衡）。
+                val soc = data.u8(19).takeIf { it <= 100 }
+                val balanceRaw = data.le16(12)
+                ExternalReading(voltage = voltage, current = current, power = voltage * current,
+                    temperature = maxTemperature(temperatures), chargeState = state(current, 0.01),
+                    soc = soc, balancing = if (balanceRaw == 0xFFFF) null else balanceRaw > 0)
             }
             4 -> {
                 if (data.size !in 2..64 || data.size % 2 != 0) return@mapNotNull null
@@ -469,7 +604,18 @@ private class JikongExternalProtocol : ExternalDeviceProtocol {
         val mask = data.u8(214 + offset)
         val slots = if (major < 11) listOf(130, 132, 134) else listOf(144, 162, 164, 254) + if (major >= 14) listOf(256, 258) else emptyList()
         val temperatures = slots.mapIndexedNotNull { index, at -> data.le16(at).toShort().toInt().takeIf { mask and (1 shl index) != 0 && it != -2000 }?.div(10.0) }
-        return ExternalReading(voltage, current, voltage * current, delta(cells), maxTemperature(temperatures), state(current, 0.05))
+        // JK02 实时帧（32S 坐标，旧 24S 帧由 offset 整体前移 32 字节）：
+        // 138 均衡电流（0.001 A 带符号）、140 均衡动作（0 关 / 1 充电均衡 / 2 放电均衡）、
+        // 141 电量 1 %、142 剩余容量、146 标称容量（0.001 Ah，仅作电量回退换算）。
+        val balancing = when (data.u8(172 + offset)) { 1, 2 -> true; 0 -> false; else -> null }
+        val soc = data.u8(173 + offset).takeIf { it <= 100 } ?: run {
+            val nominal = data.ule32(178 + offset)
+            val remain = data.ule32(174 + offset)
+            if (nominal in 1L..2_000_000L && remain <= nominal) (remain * 100 / nominal).toInt() else null
+        }
+        return ExternalReading(voltage = voltage, current = current, power = voltage * current,
+            deltaVoltage = delta(cells), temperature = maxTemperature(temperatures),
+            chargeState = state(current, 0.05), soc = soc, balancing = balancing)
     }
     private fun query(command: Int): ByteArray = ByteArray(20).also {
         byteArrayOf(0xAA.toByte(), 0x55, 0x90.toByte(), 0xEB.toByte()).copyInto(it); it[4] = command.toByte()
@@ -612,6 +758,8 @@ private class MingtangExternalProtocol : ExternalDeviceProtocol {
             deltaVoltage = cells?.let(::delta),
             temperature = maxTemperature(temperatures),
             chargeState = state(current, 0.01),
+            // 明唐实时页带 SOC 标签，校验通过后直接发布。
+            soc = soc,
         )
     }
 

@@ -149,7 +149,7 @@ internal fun SharedAndroidRoutePage(
         root in AndroidMediaRoutes -> AndroidMediaPage(path, state, repository, onBack, onOpen)
         root in setOf("controller", "external_devices", "inductive", "inductive3", "gauge", "gauge_settings",
             "vehicle_share", "vehicle_nfc", "app_center", "ota", "ota_push", "ota_settings", "tire") ->
-            AndroidDevicePage(root, onBack, onOpen, state = state, repository = repository, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
+            AndroidDevicePage(path, onBack, onOpen, state = state, repository = repository, searchFocus = path.substringAfter("?focus=", "").takeIf(String::isNotBlank))
         root in setOf("ride", "ride_day", "ride_trip", "charge", "big_map", "location", "battery_telemetry_history") ->
             AndroidRidePage(path, state, onBack, onOpen, repository = repository)
         else -> SharedUnregisteredRoutePage(onBack)

@@ -30,6 +30,10 @@ public data class ExternalBmsReading(
     val deltaVoltage: Double? = null,
     val temperature: Double? = null,
     val chargeState: ExternalBmsChargeState? = null,
+    /** 保护板自报电量百分比；协议未提供该字段时保持 null。 */
+    val soc: Int? = null,
+    /** 均衡开关；协议未提供均衡状态时保持 null。 */
+    val balancing: Boolean? = null,
 )
 
 public data class ExternalBmsGattProfile(
@@ -438,7 +442,12 @@ private class JbdBmsProtocol : ExternalBmsProtocol {
                 val voltage = data.be16(0) / 100.0
                 val current = -data.be16(2).toShort().toDouble() * (if (data.u8(20) and 0x80 != 0) 0.1 else 0.01)
                 val temperatures = List(data.u8(22)) { data.be16(23 + it * 2) }.filter { it != 0 && it != 0xFFFF }.map { (it - 2731) / 10.0 }
-                ExternalBmsReading(voltage = voltage, current = current, power = voltage * current, temperature = maxTemperature(temperatures), chargeState = state(current, 0.01))
+                // 经典版 0x03：19 电量 %，12–13 均衡电流（0xFFFF 表示未均衡）。
+                val balanceRaw = data.le16(12)
+                ExternalBmsReading(voltage = voltage, current = current, power = voltage * current,
+                    temperature = maxTemperature(temperatures), chargeState = state(current, 0.01),
+                    soc = data.u8(19).takeIf { it <= 100 },
+                    balancing = if (balanceRaw == 0xFFFF) null else balanceRaw > 0)
             }
             4 -> {
                 if (data.size !in 2..64 || data.size % 2 != 0) return@mapNotNull null
@@ -572,7 +581,17 @@ private class JikongBmsProtocol : ExternalBmsProtocol {
         val mask = data.u8(214 + offset)
         val slots = if (major < 11) listOf(130, 132, 134) else listOf(144, 162, 164, 254) + if (major >= 14) listOf(256, 258) else emptyList()
         val temperatures = slots.mapIndexedNotNull { index, at -> data.le16(at).toShort().toInt().takeIf { mask and (1 shl index) != 0 && it != -2000 }?.div(10.0) }
-        return ExternalBmsReading(voltage, current, voltage * current, delta(cells), maxTemperature(temperatures), state(current, 0.05))
+        // JK02 实时帧（32S 坐标，旧 24S 帧整体前移 32 字节）：138 均衡电流、140 均衡动作、
+        // 141 电量 1 %、142 剩余容量、146 标称容量（仅作电量回退换算）。
+        val balancing = when (data.u8(172 + offset)) { 1, 2 -> true; 0 -> false; else -> null }
+        val soc = data.u8(173 + offset).takeIf { it <= 100 } ?: run {
+            val nominal = data.ule32(178 + offset)
+            val remain = data.ule32(174 + offset)
+            if (nominal in 1L..2_000_000L && remain <= nominal) (remain * 100 / nominal).toInt() else null
+        }
+        return ExternalBmsReading(voltage = voltage, current = current, power = voltage * current,
+            deltaVoltage = delta(cells), temperature = maxTemperature(temperatures),
+            chargeState = state(current, 0.05), soc = soc, balancing = balancing)
     }
     private fun query(command: Int): ByteArray = ByteArray(20).also {
         byteArrayOf(0xAA.toByte(), 0x55, 0x90.toByte(), 0xEB.toByte()).copyInto(it); it[4] = command.toByte()
@@ -715,6 +734,8 @@ private class MingtangBmsProtocol : ExternalBmsProtocol {
             deltaVoltage = cells?.let(::delta),
             temperature = maxTemperature(temperatures),
             chargeState = state(current, 0.01),
+            // 明唐实时页带 SOC 标签，校验通过后直接发布。
+            soc = soc,
         )
     }
 

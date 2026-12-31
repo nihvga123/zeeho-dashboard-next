@@ -132,8 +132,10 @@ internal fun AndroidDeviceControllerPage(state: AppState?, onBack: () -> Unit, m
 }
 
 @Composable
-internal fun AndroidDeviceExternalPage(onBack: () -> Unit, modifier: Modifier = Modifier, searchFocus: String? = null) {
-    AndroidDeviceExternalContent(onBack, modifier, deviceHostSnapshot().external, searchFocus = searchFocus)
+internal fun AndroidDeviceExternalPage(onBack: () -> Unit, modifier: Modifier = Modifier, searchFocus: String? = null,
+    mode: String? = "connect", onOpen: (String) -> Unit = {}) {
+    AndroidDeviceExternalContent(onBack, modifier, deviceHostSnapshot().external, searchFocus = searchFocus, mode = mode,
+        onOpen = onOpen)
 }
 
 @Composable

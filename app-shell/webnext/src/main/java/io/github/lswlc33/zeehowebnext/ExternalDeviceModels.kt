@@ -68,6 +68,28 @@ internal fun externalVehicleSlot(vin: String?): String? = vin?.trim()?.takeIf { 
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 }
 
+/** 一台车上可同时保留并同时连接的用途槽位；每个槽位各记一台设备、各跑一条 GATT。 */
+enum class ExternalPurpose(val key: String) {
+    /** 甲胄控制器：调参，不产出实时读数。 */
+    CONTROLLER("controller"),
+    /** 电池保护板：电量、电压、温度等只读读数。 */
+    PACK("pack"),
+    /** 计量模块（电池e管家 / 里德 BPT）：读数与配置。 */
+    METER("meter"),
+    /** 贝瓦云充充电器：ASCII AT 指令调输出、电流百分比、模式、定时、灯光、温度预警。 */
+    CHARGER("charger"),
+}
+
+/** 槽位缺省设备名关键字：只在扫描列表里做候选提示，最终仍由用户确认家族。 */
+internal fun ExternalPurpose.matches(family: ExternalFamily): Boolean = when (this) {
+    ExternalPurpose.CONTROLLER -> family == ExternalFamily.CHIAJOU
+    ExternalPurpose.PACK -> family in setOf(ExternalFamily.ANT, ExternalFamily.JIKONG, ExternalFamily.JBD,
+        ExternalFamily.GUOXUAN, ExternalFamily.YANYANG, ExternalFamily.YADI, ExternalFamily.MINGTANG,
+        ExternalFamily.LANBAO, ExternalFamily.LUXING)
+    ExternalPurpose.METER -> family == ExternalFamily.LIDE
+    ExternalPurpose.CHARGER -> family == ExternalFamily.BEIWA
+}
+
 /** 只接纳扫描到的有名称设备；允许使用 Android 蓝牙栈提供的设备名，不使用应用保存的名称补齐。 */
 internal fun externalScanName(advertised: String?, cached: String?): String? =
     (advertised?.trim()?.takeIf { it.isNotEmpty() } ?: cached?.trim()?.takeIf { it.isNotEmpty() })
@@ -88,12 +110,17 @@ internal object ExternalScanPolicy {
 /** 家族识别只是候选提示；有效响应与完整校验才建立可用会话。 */
 enum class ExternalFamily(val supportsConnection: Boolean) {
     ANT(true), YANYANG(true), JBD(true), GUOXUAN(true), JIKONG(true), YADI(true), MINGTANG(true),
-    LANBAO(true), LUXING(true), XINGHENG(false), ZHIBA(false), SHANCHONG(false), XIAOHA(false), UNKNOWN(false),
+    LANBAO(true), LUXING(true), CHIAJOU(true), LIDE(true), BEIWA(true), XINGHENG(false), ZHIBA(false), SHANCHONG(false), XIAOHA(false), UNKNOWN(false),
 }
+
+/** 甲胄控制器、贝瓦充电器与未接入协议的家族不发遥测轮询，不套用 15 秒读数超时。 */
+internal val ExternalFamily.readsTelemetry: Boolean
+    get() = this !in setOf(ExternalFamily.CHIAJOU, ExternalFamily.BEIWA, ExternalFamily.XINGHENG, ExternalFamily.ZHIBA,
+        ExternalFamily.SHANCHONG, ExternalFamily.XIAOHA, ExternalFamily.UNKNOWN)
 
 enum class ExternalChargeState { CHARGING, DISCHARGING, IDLE }
 
-/** 本帧更新量（非缓存快照）：V / A / W / V / 摄氏度。电流与功率为放电正、充电负。null 不刷新该字段，0 是有效读数；由会话按字段计时过期。 */
+/** 本帧更新量（非缓存快照）：V / A / W / V / 摄氏度 / % / 均衡开关。电流与功率为放电正、充电负。null 不刷新该字段，0 是有效读数；由会话按字段计时过期。 */
 data class ExternalReading(
     val voltage: Double? = null,
     val current: Double? = null,
@@ -101,6 +128,10 @@ data class ExternalReading(
     val deltaVoltage: Double? = null,
     val temperature: Double? = null,
     val chargeState: ExternalChargeState? = null,
+    /** 保护板自报电量百分比；只有协议里确有该字段的家族才给值，未提供保持 null。 */
+    val soc: Int? = null,
+    /** 均衡开关：true 表示正在均衡；协议未提供该状态时保持 null。 */
+    val balancing: Boolean? = null,
 )
 
 /** 外接设备数值的唯一显示精度：正常外设页和孪生仪表共用，避免同源读数出现两种格式。 */
@@ -132,6 +163,12 @@ object ExternalDeviceIdentity {
         "小哈锂电" to ExternalFamily.XIAOHA, "小哈智电" to ExternalFamily.XIAOHA,
         "BLUEBABE" to ExternalFamily.LANBAO, "BLUE" to ExternalFamily.LANBAO, "LB" to ExternalFamily.LANBAO, "蓝宝" to ExternalFamily.LANBAO,
         "EM2APP" to ExternalFamily.LUXING,
+        "LD" to ExternalFamily.LIDE, "LIDE" to ExternalFamily.LIDE, "里德" to ExternalFamily.LIDE,
+        "DMX" to ExternalFamily.CHIAJOU, "DMX-" to ExternalFamily.CHIAJOU,
+        "DNX" to ExternalFamily.CHIAJOU, "DNX-" to ExternalFamily.CHIAJOU,
+        // 贝瓦云充：蓝牙名形如 BW_45110000EBCE（BW_ + 出厂编号）。
+        "BW_" to ExternalFamily.BEIWA, "BEIWA" to ExternalFamily.BEIWA,
+        "JIAZHOU" to ExternalFamily.CHIAJOU, "甲胄" to ExternalFamily.CHIAJOU,
     ).sortedByDescending { it.first.length }
 
     fun excludesController(name: String?): Boolean = normalized(name).startsWith("CJ01")
@@ -181,6 +218,31 @@ object ExternalDeviceIdentity {
             profile("6E400001-B5A3-F393-E0A9-E50E24DCCA9E", "6E400002-B5A3-F393-E0A9-E50E24DCCA9E", "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"),
         )
         ExternalFamily.MINGTANG -> listOf(propertyProfile("FA00"))
+        ExternalFamily.CHIAJOU -> listOf(
+            profile("FF00", "FF05", "FF06"),
+            propertyProfile("FF00"),
+            // DS11 封装的控制器（蓝牙名形如 DS11_DNx-xxxx）走 F004 写 / F005 通知。
+            profile("F000", "F004", "F005"),
+            propertyProfile("F000"),
+            propertyProfile("FFF0"),
+            propertyProfile("FFE0"),
+            anyProfile(),
+        )
+        /** 里德计量模块（电池e管家）：小程序依次尝试 FF00 / FFE0 / FFF0，按属性发现写与通知。 */
+        ExternalFamily.LIDE -> listOf(
+            propertyProfile("FFF0"),
+            propertyProfile("FFE0"),
+            propertyProfile("FF00"),
+        )
+        /**
+         * 贝瓦云充充电器：AT 指令走 AE30 服务的 AE01 写 / AE02 通知。
+         * 真机上 AE00 与 AE30 各有一组同名 AE01/AE02，AE00 是固件升级通道，往里写 AT 指令设备一个字都不回；
+         * AE30 才是业务通道。AE00 只作为兜底。
+         */
+        ExternalFamily.BEIWA -> listOf(
+            profile("AE30", "AE01", "AE02"),
+            profile("AE00", "AE01", "AE02"),
+        )
         ExternalFamily.YANYANG -> listOf(
             profile("FFE0", "FFE2", "FFE1"),
             profile("FEE9", "D44BC439-ABFD-45A2-B575-925416129600", "FEE1"),
@@ -196,4 +258,7 @@ object ExternalDeviceIdentity {
     }
     private fun profile(service: String, write: String, notify: String) = ExternalGattProfile(uuid(service), uuid(write), uuid(notify))
     private fun propertyProfile(service: String) = ExternalGattProfile(uuid(service), discoverByProperties = true)
+
+    /** 不限定服务：遍历全部服务找可写 + 可通知的一对特征。 */
+    private fun anyProfile() = ExternalGattProfile("*", discoverByProperties = true)
 }

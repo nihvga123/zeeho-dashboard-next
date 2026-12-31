@@ -188,6 +188,14 @@
     <string name="device_parity_cext_family_mingtang">Mingtang</string>
     <string name="device_parity_cext_family_lanbao">Lanbao</string>
     <string name="device_parity_cext_family_luxing">Luxing</string>
+    <string name="device_parity_cext_family_chiajou">Chiajou controller (DMX)</string>
+    <string name="device_parity_cext_family_lide">Meter module (Battery e-Manager)</string>
+    <string name="device_parity_cext_family_beiwa">Charger (Beiwa Cloud)</string>
+    <string name="device_parity_cext_slot_title">Accessory slots (connect at the same time)</string>
+    <string name="device_parity_cext_slot_controller">Controller</string>
+    <string name="device_parity_cext_slot_pack">Battery BMS</string>
+    <string name="device_parity_cext_slot_meter">Meter module</string>
+    <string name="device_parity_cext_slot_charger">Charger</string>
     <string name="device_parity_cext_family_xingheng">Xingheng</string>
     <string name="device_parity_cext_family_zhiba">Zhiba</string>
     <string name="device_parity_cext_family_shanchong">Shanchong</string>

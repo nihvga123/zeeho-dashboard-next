@@ -180,6 +180,13 @@
                 android:value="用户开启的后台车辆状态与电量采样（周期轮询、无界面、随时可关）" />
         </service>
 
+        <!-- 只在有控制器的连接/重连意图时启动；用户断开、忘记或换车后停止。
+             其它三个外设模块不启动这个服务。 -->
+        <service
+            android:name=".ControllerLinkService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
         <!-- 只由用户主动开始；无开机恢复或对外命令入口。
              后端按 GPS 开关选择类型位，GPS 关闭时只使用 connectedDevice。 -->
         <service

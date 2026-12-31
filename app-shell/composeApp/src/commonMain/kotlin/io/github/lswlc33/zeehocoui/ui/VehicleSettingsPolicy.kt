@@ -27,6 +27,64 @@ object CouiVehicleSettingPolicy {
 
     fun isAe7(model: String): Boolean = normalizedModel(model).startsWith("AE7")
 
+    fun isEz3(model: String): Boolean = normalizedModel(model).startsWith("EZ3")
+
+    /**
+     * 个人定制（只留极核 EZ3i）：以下行只属于其它车系，EZ3i 上连置灰都不保留，
+     * 面板里直接不出现（眼睛开关也翻不出来）。分组的空列表会自动隐藏。
+     */
+    private val nonEz3Rows = setOf(
+        // AE7 双电动力 / 灯效
+        "powerMode",
+        "lightEffectSetting.parkingDynamicEffect", "lightEffectSetting.cyclingDynamicEffect",
+        "lightEffectSetting.chargingDynamicEffect", "lightEffectSetting.ecoColor",
+        "lightEffectSetting.streetColor", "lightEffectSetting.sportColor",
+        "lightEffectSetting.lowBeamLight",
+        // AE7 / AE4 MY25 摇杆按键
+        "ckMode", "customButtonLeft", "customButtonRight", "customButtonCombination",
+        // AE8 NITRO 弹射
+        "nitro",
+        // 汽车/MY25 的雷达与辅助驾驶
+        "radarBsd", "radarRcw", "driverAssistSetting.laneAssist",
+        "driverAssistSetting.reverseImage", "automaticParking",
+        // 换装甲胄控制器后失效的项：
+        // 简易骑行＝动能回收/电子制动/定速巡航/陡坡缓降的一键预设，本身没有对象可改；
+        // 定速巡航、陡坡缓降由控制器实现，原车机指令已无控制器可下发；
+        // 本车没有座垫感应硬件。
+        "easyReadyGo", "cushionSensor", "cruiseControlHold", "steepSlopeDescent",
+        // 本车没有胎压传感器。
+        "tireBand",
+        // 电池与充电：只留「低电量提醒」。其余各项要么是充电器/充电功率档位，
+        // 要么是控制器侧的低电量长续航（换控制器后车机指令没有控制器执行），本机不再展示。
+        "precisionEndurance", "batteryInfo", "chargePower", "current",
+        "extendedRange", "lowPowerPhoneReminder", "local-meter-battery",
+        // 本车自定义键点按无绑定，车机侧没有可用的按键映射，整条去掉（快捷方式设置组随之为空）。
+        "customButtonSingle",
+        // 音效设置只留音量：蓝牙音乐声道与节日音效都只有读数、没有写入通道。
+        "mediaBluetoothMusicChannel", "easterEggSwitch",
+    )
+
+    /** 只有 AE 系才有入口的页面（自定义驾驶模式、AE4/AE6 控制器调参）＋ 仪表/固件/壁纸等工具入口。 */
+    private val nonEz3Entries = setOf(
+        "custom-drive-mode", "local-controller",
+        // 本车没有坐垫感应，也不需要那条「声明无坐垫感知能力」的本机开关。
+        "local-seat-visibility",
+        // 车辆设置里的工具入口：壁纸、仪表主题、应用中心、固件升级、音频工具
+        "action-wallpaper", "action-theme", "action-app-center", "action-firmware", "action-audio",
+    )
+
+    /** 功能目录（设置页“设备”分组）里的仪表工具路由：壁纸/主题/音频/固件/投屏都只服务于 AE 系仪表。 */
+    private val nonEz3ToolRoutes = setOf(
+        "wallpapers", "themes", "audio", "ota", "app_center",
+        "projection_car_link", "projection_mirror", "projection_navigation",
+    )
+
+    /** 本机只保留 EZ3i：命中即整行不渲染。演示模式不套用，便于离线查看全部行。 */
+    fun hiddenForEz3(rowId: String): Boolean = rowId in nonEz3Rows || rowId in nonEz3Entries
+
+    /** 本机只保留 EZ3i：功能目录里的其它车系工具入口一并不显示。 */
+    fun hiddenToolForEz3(routeId: String): Boolean = routeId in nonEz3ToolRoutes
+
     /** Joystick 车型（AE7 / AE4 MY25）：自定义按键走「独立/组合」模式行，不是 AE5i 的单键入口。 */
     fun isJoystick(model: String): Boolean {
         val normalized = normalizedModel(model)

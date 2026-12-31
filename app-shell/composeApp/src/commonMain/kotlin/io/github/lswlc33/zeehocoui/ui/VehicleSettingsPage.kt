@@ -61,6 +61,22 @@ fun VehicleSettingsPage(
     searchFocusNonce: Int = 0,
     onSearchFocusHandled: () -> Unit = {},
     pageHost: (@Composable (LazyListScope.() -> Unit, @Composable () -> Unit, androidx.compose.foundation.lazy.LazyListState) -> Unit)? = null,
+    /** 个人定制：「骑行偏好」整组换成控制器入口，点进去是控制器专属页（监控 + 参数表）。 */
+    onOpenController: () -> Unit = {},
+    /** 控制器入口上的一句话：连没连、读没读到参数。 */
+    controllerSummary: String = "",
+    /** 电池保护板（极空）的只读读数，展示在「电池与充电」分组里。 */
+    pack: io.github.lswlc33.zeehocoui.platform.DeviceExternalPack = io.github.lswlc33.zeehocoui.platform.DeviceExternalPack(),
+    /** 计量模块（电池e管家）的只读读数，与保护板分开一槽、分开一组。 */
+    meter: io.github.lswlc33.zeehocoui.platform.DeviceExternalPack = io.github.lswlc33.zeehocoui.platform.DeviceExternalPack(),
+    /** 充电器（贝瓦云充）的只读读数：实时电压/电流/功率。 */
+    charger: io.github.lswlc33.zeehocoui.platform.DeviceExternalPack = io.github.lswlc33.zeehocoui.platform.DeviceExternalPack(),
+    /** 「电池与充电」里的保护板入口：切到该槽位并打开外设页配对/连接。 */
+    onOpenPack: () -> Unit = {},
+    /** 「电池与充电」里的计量模块入口：切到该槽位并打开外设页配对/连接。 */
+    onOpenMeter: () -> Unit = {},
+    /** 「电池与充电」里的充电器入口：切到充电器槽位并打开外设页。 */
+    onOpenCharger: () -> Unit = {},
 ) {
     // Save a primitive value on both platforms; changing the captured vehicle resets expansion.
     var expandedCsv by rememberSaveable(stateKey) { mutableStateOf("") }
@@ -143,9 +159,31 @@ fun VehicleSettingsPage(
         highlightedId = null
         latestOnHandled()
     }
+    // 个人定制：「骑行偏好」不再摆原车机的开关，只留一个控制器入口；
+    // 监控与参数表都在控制器专属页里，避免和电池/充电的设置混在同一张卡。
+    val tuningCard: LazyListScope.() -> Unit = {
+        item("group-" + VehicleGroup.Ride.name) {
+            val title = text(VehicleGroup.Ride.title, emptyList())
+            MediaHomeSurfaceCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
+                CardListGroup {
+                    item("controller-entry") { BasicComponent(
+                        title = "控制器（甲胄 DMX）",
+                        summary = controllerSummary.ifBlank { "点进去看实时数据、改控制器参数" },
+                        onClick = onOpenController,
+                    ) }
+                }
+            }
+        }
+    }
     val list: LazyListScope.() -> Unit = {
         before()
+        var rideRendered = false
+        var batteryRendered = false
         model.groups.forEach { (group, rows) ->
+            if (group == VehicleGroup.Ride) { tuningCard(); rideRendered = true; return@forEach }
+            // 分组已经渲染过就不要再补一张同名卡片，否则 LazyColumn 的 key 会重复。
+            if (group == VehicleGroup.Battery) batteryRendered = true
             item("group-" + group.name) {
                 val open = group.name in expandedCsv.split(',')
                 val toggle = {
@@ -162,6 +200,35 @@ fun VehicleSettingsPage(
                         else VehicleSettingsGroupHeader(title, count, open, groupIcon(group), toggle)
                         ExpandableGroupContent(expanded = open) {
                             CardListGroup {
+                                if (group == VehicleGroup.Battery) {
+                                    item("pack-entry") { BasicComponent(
+                                        title = "电池保护板",
+                                        summary = when {
+                                            pack.available && pack.connected -> "已连接，点进去看读数"
+                                            pack.available -> "已配对，当前未连接；点进去连接"
+                                            else -> "还没配对；点进去搜索并连接"
+                                        },
+                                        onClick = onOpenPack,
+                                    ) }
+                                    item("meter-entry") { BasicComponent(
+                                        title = "电池计量模块（电池e管家）",
+                                        summary = when {
+                                            meter.available && meter.connected -> "已连接，点进去看读数"
+                                            meter.available -> "已配对，当前未连接；点进去连接"
+                                            else -> "还没配对；点进去搜索并连接"
+                                        },
+                                        onClick = onOpenMeter,
+                                    ) }
+                                    item("charger-entry") { BasicComponent(
+                                        title = "充电器（贝瓦云充）",
+                                        summary = when {
+                                            charger.available && charger.connected -> "已连接，点进去看实时电压、电流"
+                                            charger.available -> "已配对，当前未连接；点进去连接"
+                                            else -> "还没配对；点进去搜索并连接"
+                                        },
+                                        onClick = onOpenCharger,
+                                    ) }
+                                }
                                 rows.forEach { row -> item(key = row.definition.id) {
                                     Box(Modifier.fillMaxWidth()
                                         .onGloballyPositioned { coords -> rowTopById[row.definition.id] = coords.positionInRoot().y }
@@ -171,6 +238,81 @@ fun VehicleSettingsPage(
                                 } }
                             }
                         }
+                    }
+                }
+            }
+        }
+        // 原骑行偏好的行全部被裁掉时分组会整体消失，这里保证控制器参数表仍然出现。
+        if (!rideRendered) tuningCard()
+        // 「电池与充电」只剩低电量提醒一条时分组可能整个不出现，保护板读数仍要有地方放。
+        if (!batteryRendered) {
+            item("group-" + VehicleGroup.Battery.name) {
+                val open = VehicleGroup.Battery.name in expandedCsv.split(',')
+                val toggle = {
+                    val names = expandedCsv.split(',').filter(String::isNotBlank).toMutableSet()
+                    if (!names.add(VehicleGroup.Battery.name)) names.remove(VehicleGroup.Battery.name)
+                    expandedCsv = names.joinToString(",")
+                }
+                val title = text(VehicleGroup.Battery.title, emptyList())
+                val count = (pack.rows.size + meter.rows.size + charger.rows.size).takeIf { it > 0 }
+                MediaHomeSurfaceCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
+                    cornerRadius = 18.dp, insideMargin = PaddingValues(0.dp)) {
+                    Column {
+                        if (groupHeader != null) groupHeader(VehicleGroup.Battery, title, count, open, toggle)
+                        else VehicleSettingsGroupHeader(title, count, open, groupIcon(VehicleGroup.Battery), toggle)
+                        ExpandableGroupContent(expanded = open) { CardListGroup {
+                            item("pack-entry") { BasicComponent(
+                                title = "电池保护板",
+                                summary = when {
+                                    pack.available && pack.connected -> "已连接，点进去看读数"
+                                    pack.available -> "已配对，当前未连接；点进去连接"
+                                    else -> "还没配对；点进去搜索并连接"
+                                },
+                                onClick = onOpenPack,
+                            ) }
+                            item("meter-entry") { BasicComponent(
+                                title = "电池计量模块（电池e管家）",
+                                summary = when {
+                                    meter.available && meter.connected -> "已连接，点进去看读数"
+                                    meter.available -> "已配对，当前未连接；点进去连接"
+                                    else -> "还没配对；点进去搜索并连接"
+                                },
+                                onClick = onOpenMeter,
+                            ) }
+                            item("charger-entry") { BasicComponent(
+                                title = "充电器（贝瓦云充）",
+                                summary = when {
+                                    charger.available && charger.connected -> "已连接，点进去看实时电压、电流"
+                                    charger.available -> "已配对，当前未连接；点进去连接"
+                                    else -> "还没配对；点进去搜索并连接"
+                                },
+                                onClick = onOpenCharger,
+                            ) }
+                            if (false) {
+                                if (pack.rows.isEmpty()) item("pack-hint") {
+                                    BasicComponent(title = "保护板数据", summary = pack.message.ifBlank { "还没有读取到保护板数据" }, enabled = false)
+                                } else {
+                                    pack.rows.forEach { packRow -> item("pack-" + packRow.title) {
+                                        BasicComponent(title = packRow.title, summary = packRow.value, enabled = pack.connected)
+                                    } }
+                                    if (!pack.connected) item("pack-hint") {
+                                        BasicComponent(title = "保护板未连接", summary = pack.message, enabled = false)
+                                    }
+                                }
+                            }
+                            if (meter.available) {
+                                if (meter.rows.isEmpty()) item("meter-hint") {
+                                    BasicComponent(title = "计量模块数据", summary = meter.message.ifBlank { "还没有读取到计量模块数据" }, enabled = false)
+                                } else {
+                                    meter.rows.forEach { meterRow -> item("meter-" + meterRow.title) {
+                                        BasicComponent(title = meterRow.title, summary = meterRow.value, enabled = meter.connected)
+                                    } }
+                                    if (!meter.connected) item("meter-hint") {
+                                        BasicComponent(title = "计量模块未连接", summary = meter.message, enabled = false)
+                                    }
+                                }
+                            }
+                        } }
                     }
                 }
             }
@@ -276,5 +418,40 @@ fun VehicleSettingsRow(
                     draft = current
                 })
         }
+    }
+}
+
+/** 参数值统一两位以内：整数不带小数点，其余最多两位。 */
+private fun tuningValueText(value: Double, unit: String): String {
+    val number = if (value % 1.0 == 0.0) value.toLong().toString() else ((value * 100).roundToInt() / 100.0).toString()
+    return if (unit.isBlank()) number else "$number $unit"
+}
+
+/** 甲胄控制器的一行参数：位型给开关，数值型给滑杆，读不到值只显示占位。 */
+@Composable
+private fun VehicleTuningRow(
+    param: io.github.lswlc33.zeehocoui.platform.DeviceExternalTuningParam,
+    enabled: Boolean,
+    onWrite: (Int, Double) -> Unit,
+) {
+    val title = param.name.ifBlank { "#" + param.id }
+    val value = param.value
+    when {
+        value == null -> BasicComponent(title = title, summary = if (enabled) "读取中" else "—", enabled = false)
+        param.isSwitch -> SwitchLoadingPreference(checked = value != 0.0, title = title,
+            summary = if (value != 0.0) "开" else "关", enabled = enabled, isLoading = false,
+            onCheckedChange = { onWrite(param.id, if (it) 1.0 else 0.0) })
+        param.max > param.min -> {
+            var draft by remember(param.id, value) { mutableStateOf(value.toFloat()) }
+            SliderPreference(value = draft, onValueChange = { draft = it }, title = title,
+                summary = tuningValueText(draft.toDouble(), param.unit),
+                valueText = tuningValueText(draft.toDouble(), param.unit),
+                enabled = enabled, valueRange = param.min.toFloat()..param.max.toFloat(), steps = 0,
+                onValueChangeFinished = {
+                    if (draft.toDouble() != value) onWrite(param.id, draft.toDouble())
+                    draft = value.toFloat()
+                })
+        }
+        else -> BasicComponent(title = title, summary = tuningValueText(value, param.unit), enabled = false)
     }
 }

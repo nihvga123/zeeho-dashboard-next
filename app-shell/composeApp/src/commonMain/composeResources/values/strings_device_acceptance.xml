@@ -8,6 +8,10 @@
     <string name="device_acceptance_cext_delta">Cell delta · mV</string>
     <string name="device_acceptance_cext_temperature">Temperature · °C</string>
     <string name="device_acceptance_cext_charge_state">Charge state</string>
+    <string name="device_acceptance_cext_soc">State of charge · %</string>
+    <string name="device_acceptance_cext_balancing">Balancing</string>
+    <string name="device_acceptance_cext_balance_on">Balancing</string>
+    <string name="device_acceptance_cext_balance_off">Idle</string>
     <string name="device_acceptance_cext_charging">Charging</string>
     <string name="device_acceptance_cext_discharging">Discharging</string>
     <string name="device_acceptance_cext_idle">Idle</string>

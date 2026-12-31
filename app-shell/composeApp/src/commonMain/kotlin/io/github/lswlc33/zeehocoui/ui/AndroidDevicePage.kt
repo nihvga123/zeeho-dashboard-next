@@ -28,21 +28,27 @@ public fun AndroidDevicePage(
     val observed = repository?.state?.collectAsState()?.value ?: state
     val identity = runCatching { repository?.captureFeatureIdentity() }.getOrNull()
         ?.takeIf { androidDeviceIdentityAvailable(observed, it) }
-    if (route == "app_center" && (observed == null || identity == null ||
-            !LocalAppHostCapabilities.current.allowsRoute(route) || !usesWsFirmware(observed, repository))) {
+    // 设备页的路线一律按根路径分派：带的参数（如 ?focus=）与子路径都不影响端口会话。
+    val routeBase = route.substringBefore('/').substringBefore('?')
+    if (routeBase == "app_center" && (observed == null || identity == null ||
+            !LocalAppHostCapabilities.current.allowsRoute(routeBase) || !usesWsFirmware(observed, repository))) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
     val port = LocalDeviceHostPort.current
-    key(route, identity, observed?.accountEpoch, observed?.vehicleEpoch, observed?.currentAccountId,
+    // 外设页有两种用途：external_devices（连接页）与 external_devices/<module>（模块页）；
+    // 模块页里的设置整屏切换是页面内的本地状态，不再走路由。
+    val externalModule = route.substringBefore('?').takeIf { it.startsWith("external_devices/") }
+        ?.removePrefix("external_devices/")?.split('/')?.filter(String::isNotBlank)?.getOrNull(0)
+    key(routeBase, identity, observed?.accountEpoch, observed?.vehicleEpoch, observed?.currentAccountId,
         observed?.selectedVehicleAccountId, observed?.selectedVin) {
         val cloud = remember(repository, identity) { if (repository != null && identity != null) AndroidDeviceCloudHandle(repository, identity) else null }
-        val host = remember(port, identity) { if (identity != null && route !in setOf("ota", "ota_settings")) port?.open(identity, route) else null }
+        val host = remember(port, identity) { if (identity != null && routeBase !in setOf("ota", "ota_settings")) port?.open(identity, routeBase) else null }
         DisposableEffect(cloud, host) { onDispose { cloud?.close(); host?.close() } }
         CompositionLocalProvider(LocalAndroidDeviceCloud provides cloud, LocalDeviceHostSession provides host) {
-            when (route) {
+            when (routeBase) {
                 "controller" -> AndroidDeviceControllerPage(observed, onBack, modifier, searchFocus)
-                "external_devices" -> AndroidDeviceExternalPage(onBack, modifier, searchFocus)
+                "external_devices" -> AndroidDeviceExternalPage(onBack, modifier, searchFocus, externalModule ?: "connect", onOpen)
                 "inductive" -> AndroidDeviceInductivePage(observed, onBack, modifier, searchFocus in setOf("inductive-unlock", "inductive-pair"))
                 "inductive3" -> AndroidDeviceInductive3Page(observed, onBack, modifier, searchFocus in setOf("inductive-unlock-3", "inductive3-pair"))
                 "gauge" -> AndroidDeviceGaugePage(observed, onBack, onOpen, modifier)
@@ -65,6 +71,8 @@ internal class DevicePageFeedback(
     val snackbar: SnackbarHostState,
     val notice: (String) -> Unit,
     val host: (DeviceHostAction, Map<String, String>) -> Unit,
+    /** 需要拿结果的动作（例如外设写入）：挂起到宿主返回，失败也折成结果码，不抛出。 */
+    val request: (suspend (DeviceHostAction, Map<String, String>) -> String)? = null,
 )
 
 internal fun deviceNotice(code: String) = when (code) {
@@ -159,9 +167,20 @@ internal fun rememberDevicePageFeedback(): DevicePageFeedback {
                 if (active()) snackbar.showSnackbar(message, duration = SnackbarDuration.Short)
             }
         }
-        DevicePageFeedback(snackbar, ::notice) { action, params ->
+        val send: (DeviceHostAction, Map<String, String>) -> Unit = { action, params ->
             scope.launch { devicePageHostCommand(host, DeviceHostCommand(action, params), ::active, ::notice) }
         }
+        val request: suspend (DeviceHostAction, Map<String, String>) -> String = { action, params ->
+            try {
+                currentCoroutineContext().ensureActive()
+                host?.perform(DeviceHostCommand(action, params))?.code ?: "HOST_REQUIRED"
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                (failure as? AppFailure)?.code ?: "DEVICE_REQUEST_FAILED"
+            }
+        }
+        DevicePageFeedback(snackbar, ::notice, send, request)
     }
     val requests = remember(host) {
         DevicePairRequestFeedback(host?.state?.value?.inductive?.let(::devicePairRequestEvent))

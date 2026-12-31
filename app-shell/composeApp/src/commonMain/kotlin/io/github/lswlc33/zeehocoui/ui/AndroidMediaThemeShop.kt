@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.data.*
 import io.github.lswlc33.zeehocoui.platform.*
 import io.github.lswlc33.zeehocoui.resources.*
+import io.github.lswlc33.zeehocoui.vehicle.settings.CouiVehicleSettingPolicy
 import io.github.suqi8.coui.kmp.basic.*
 import io.github.suqi8.coui.kmp.icon.COUIIcons
 import io.github.suqi8.coui.kmp.icon.extended.Refresh
@@ -35,9 +36,10 @@ internal fun androidThemeShopEnabled(state: AppState, home: JsonObject = android
 /** 入口是否显示（功能目录/车辆设置共用）：与页面同一判据，避免出现点了才知道不支持。 */
 internal fun androidThemeEntryVisible(state: AppState): Boolean = androidThemeShopEnabled(state)
 
-/** 功能目录过滤：只管主题入口，其它入口保持原判据。 */
+/** 功能目录过滤：只管主题入口，其它入口保持原判据；个人定制版另按「只留 EZ3i」隐藏其它车系工具。 */
 internal fun androidThemeCatalogEntryVisible(id: String, state: AppState): Boolean =
-    if (id == "themes") androidThemeEntryVisible(state) else true
+    if (CouiVehicleSettingPolicy.hiddenToolForEz3(id)) false
+    else if (id == "themes") androidThemeEntryVisible(state) else true
 
 @Composable
 internal fun AndroidMediaThemePage(

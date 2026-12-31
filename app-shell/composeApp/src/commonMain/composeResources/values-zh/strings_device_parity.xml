@@ -188,6 +188,14 @@
     <string name="device_parity_cext_family_mingtang">明唐</string>
     <string name="device_parity_cext_family_lanbao">蓝宝</string>
     <string name="device_parity_cext_family_luxing">陆行</string>
+    <string name="device_parity_cext_family_chiajou">甲胄控制器 DMX</string>
+    <string name="device_parity_cext_family_lide">计量模块（电池e管家）</string>
+    <string name="device_parity_cext_family_beiwa">充电器（贝瓦云充）</string>
+    <string name="device_parity_cext_slot_title">外设槽位（可同时连接）</string>
+    <string name="device_parity_cext_slot_controller">控制器</string>
+    <string name="device_parity_cext_slot_pack">电池保护板</string>
+    <string name="device_parity_cext_slot_meter">计量模块</string>
+    <string name="device_parity_cext_slot_charger">充电器</string>
     <string name="device_parity_cext_family_xingheng">星恒</string>
     <string name="device_parity_cext_family_zhiba">智霸</string>
     <string name="device_parity_cext_family_shanchong">闪充</string>

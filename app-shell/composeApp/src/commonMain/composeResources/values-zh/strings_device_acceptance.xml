@@ -8,6 +8,10 @@
     <string name="device_acceptance_cext_delta">压差 · mV</string>
     <string name="device_acceptance_cext_temperature">温度 · °C</string>
     <string name="device_acceptance_cext_charge_state">充放状态</string>
+    <string name="device_acceptance_cext_soc">电量 · %</string>
+    <string name="device_acceptance_cext_balancing">均衡</string>
+    <string name="device_acceptance_cext_balance_on">均衡中</string>
+    <string name="device_acceptance_cext_balance_off">未均衡</string>
     <string name="device_acceptance_cext_charging">充电中</string>
     <string name="device_acceptance_cext_discharging">放电中</string>
     <string name="device_acceptance_cext_idle">静置</string>

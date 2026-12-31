@@ -301,6 +301,8 @@ object CouiVehicleSettingResolver {
         }
         // 加载/写入只是临时禁用，不应让原本可用的行在操作期间消失。
         fun visibleEntry(definition: VehicleEntryDefinition): ResolvedVehicleEntry? {
+            // 个人定制：只留 EZ3i，其它车系专属行整行不渲染（不受眼睛开关影响）。
+            if (!context.demo && CouiVehicleSettingPolicy.hiddenForEz3(definition.id)) return null
             if (definition.visibilityRule == VehicleVisibilityRule.WsFirmware &&
                 (!context.wsFirmware || context.demo)) return null
             if (definition.visibilityRule == VehicleVisibilityRule.MeterBattery &&

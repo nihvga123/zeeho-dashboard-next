@@ -107,26 +107,14 @@ private class AndroidDeviceHostPort(val context: Context, val repository: AppRep
         }
     }
 
-    private var externalLink: ExternalDeviceLink? = null
     private var discoveryOwner: AndroidDeviceHostSession? = null
 
     fun external(identity: AppFeatureIdentity): ExternalDeviceLink? {
         if (!repository.featureIdentityCurrent(identity) || identity.accountId.isBlank() ||
             identity.ownerAccountId.isBlank() || identity.vin.isBlank()) return null
-        externalLink?.let { previous ->
-            if (previous.identity == identity && previous.current()) return previous
-            previous.close()
-            discoveryOwner = null
-        }
-        val link = ExternalDeviceLink(app, repository, identity, foreground) { retired ->
-            if (externalLink === retired) {
-                externalLink = null
-                discoveryOwner = null
-            }
-        }
-        if (!link.current()) { link.close(); return null }
-        externalLink = link
-        return link
+        // 链路归进程所有：Activity/页面销毁只取消本页的观察者，不断开控制器。
+        // 但同一个 host 上有其它页面在观察外设时要能继续使用，不再在本类里二次持有。
+        return ExternalDeviceLinkStore.obtain(app, repository, identity, foreground)
     }
 
     override fun homeExternal(identity: AppFeatureIdentity): StateFlow<DeviceExternalSnapshot>? {
@@ -134,7 +122,8 @@ private class AndroidDeviceHostPort(val context: Context, val repository: AppRep
         if (!foreground || now.busy || now.vehicleListRefreshing) return null
         val link = external(identity) ?: return null
         link.fromHome()
-        return link.state
+        // 首页固定看保护板，和用户最近打开哪个模块页无关。
+        return link.homeState
     }
 
     fun discover(session: AndroidDeviceHostSession, held: ExternalDeviceController) {
@@ -145,7 +134,7 @@ private class AndroidDeviceHostPort(val context: Context, val repository: AppRep
     fun updateForeground(value: Boolean) {
         if (foreground == value) return
         foreground = value
-        externalLink?.foreground(value)
+        ExternalDeviceLinkStore.foreground(value)
         sessions.toList().forEach { it.foreground(value) }
     }
     private var gpsPermissionOwner: AndroidDeviceHostSession? = null
@@ -165,14 +154,13 @@ private class AndroidDeviceHostPort(val context: Context, val repository: AppRep
         if (gpsPermissionOwner === session) gpsPermissionOwner = null
         if (discoveryOwner === session) {
             discoveryOwner = null
-            externalLink?.endDiscovery()
+            ExternalDeviceLinkStore.current()?.endDiscovery()
         }
     }
     fun close() {
         sessions.toList().forEach { it.close() }
         sessions.clear()
-        externalLink?.close()
-        externalLink = null
+        // 不从 Activity/页面销毁里断开外设链路；控制器由常驻通知的前台服务保活。
     }
 }
 
@@ -398,6 +386,27 @@ private class AndroidDeviceHostSession(
                 }
             }
             DeviceHostAction.ExternalPermissionSettings -> host.activity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}")))
+            DeviceHostAction.ExternalSelectSlot -> {
+                val purpose = ExternalPurpose.entries.firstOrNull { it.key == p["slot"] } ?: throw AppFailure("DEVICE_INVALID_DATA")
+                // 车辆设置里的入口只切换目标槽位，不在这里发起扫描；扫描留给外设页。
+                ensureExternalLink(allowOutside = true).selectSlot(purpose, discover = route == "external_devices")
+            }
+            DeviceHostAction.ExternalMeterSoc -> {
+                val percent = p["percent"]?.toIntOrNull() ?: throw AppFailure("DEVICE_INVALID_DATA")
+                if (percent !in 0..100) throw AppFailure("DEVICE_INVALID_DATA")
+                val request = ExternalWriteBus.writeMeterSoc(percent)
+                return DeviceHostResult(externalWriteCode(awaitExternalWrite(request)))
+            }
+            DeviceHostAction.ExternalMeterSocSync -> {
+                val enabled = p["enabled"]?.toBooleanStrictOrNull() ?: throw AppFailure("DEVICE_INVALID_DATA")
+                ensureExternalLink(allowOutside = true).setMeterSocSync(enabled)
+            }
+            DeviceHostAction.ExternalChargerCommand -> {
+                val command = p["command"].orEmpty()
+                if (!command.startsWith("AT+") || command.length > 40) throw AppFailure("DEVICE_INVALID_DATA")
+                val request = ExternalWriteBus.writeCharger(command) ?: throw AppFailure("DEVICE_INVALID_DATA")
+                return DeviceHostResult(externalWriteCode(awaitExternalWrite(request)))
+            }
             DeviceHostAction.ExternalStopScan -> ensureExternal().stopScan()
             DeviceHostAction.ExternalDisconnect -> ensureExternal().disconnect()
             DeviceHostAction.ExternalForget -> {
@@ -528,12 +537,14 @@ private class AndroidDeviceHostSession(
         }
     }
 
-    private fun ensureExternal(): ExternalDeviceController {
-        if (!identityCurrent() || route != "external_devices") throw AppFailure("STALE_RESULT")
+    private fun ensureExternalLink(allowOutside: Boolean = false): ExternalDeviceLink {
+        if (!identityCurrent() || (!allowOutside && route != "external_devices")) throw AppFailure("STALE_RESULT")
         val link = host.external(identity) ?: throw AppFailure("STALE_RESULT")
         observeExternal(link)
-        return link.transport()
+        return link
     }
+
+    private fun ensureExternal(): ExternalDeviceController = ensureExternalLink().transport()
 
     private fun publishGauge() {
         if (!identityCurrent()) return
@@ -1308,4 +1319,17 @@ private class DevicePairingActor(
         manager?.setForeground(false)
         actor.post { try { actor.removeCallbacks(watch); manager?.close(); manager = null; if (leased) { leased = false; InductiveKeyManager.releaseUserTransport() } } finally { thread.quitSafely() } }
     }
+}
+
+/** 一条外设写指令最多等这么久：控制器 1 秒一轮取队列，3 秒等回执，再留 1 秒余量。 */
+private suspend fun awaitExternalWrite(request: ExternalWriteRequest): ExternalWriteOutcome =
+    withTimeoutOrNull(4_000) { request.result.await() } ?: ExternalWriteOutcome.NO_RESPONSE
+
+/** 写入结果码：界面按它给「已发送 / 写入成功 / 设备无响应 / 设备拒绝」的明确提示。 */
+private fun externalWriteCode(outcome: ExternalWriteOutcome): String = when (outcome) {
+    ExternalWriteOutcome.CONFIRMED -> "EXTERNAL_WRITE_OK"
+    ExternalWriteOutcome.SENT -> "EXTERNAL_WRITE_SENT"
+    ExternalWriteOutcome.NO_RESPONSE -> "EXTERNAL_WRITE_NO_RESPONSE"
+    ExternalWriteOutcome.REJECTED -> "EXTERNAL_WRITE_REJECTED"
+    ExternalWriteOutcome.NOT_SENT -> "DEVICE_NOT_CONNECTED"
 }

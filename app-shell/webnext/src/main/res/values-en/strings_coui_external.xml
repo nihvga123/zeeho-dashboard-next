@@ -3,6 +3,10 @@
     <string name="cext_title">Connect external device</string>
     <string name="cext_telemetry_title">External battery data</string>
     <string name="cext_voltage">Voltage · V</string>
+    <string name="cext_soc">State of charge · %</string>
+    <string name="cext_balancing">Balancing</string>
+    <string name="cext_balance_on">Balancing</string>
+    <string name="cext_balance_off">Idle</string>
     <string name="cext_current">Current · A</string>
     <string name="cext_power">Power · W</string>
     <string name="cext_delta">Cell delta · mV</string>
@@ -83,6 +87,9 @@
     <string name="cext_family_jbd">JBD</string>
     <string name="cext_family_guoxuan">Guoxuan</string>
     <string name="cext_family_jikong">Jikong JK</string>
+    <string name="cext_family_chiajou">Chiajou Controller</string>
+    <string name="cext_family_lide">Meter Module (Battery e-Manager)</string>
+    <string name="cext_family_beiwa">Charger (Beiwa Cloud)</string>
     <string name="cext_family_yadi">Yadi</string>
     <string name="cext_family_mingtang">Mingtang</string>
     <string name="cext_family_lanbao">Lanbao</string>
@@ -97,4 +104,18 @@
     <string name="cext_retry_short">Retry</string>
     <string name="cext_disconnect_short">Disconnect</string>
     <string name="cext_forget_short">Forget</string>
+    <string name="cext_chiajou_entry_title">Chiajou controller tuning</string>
+    <string name="cext_chiajou_entry_hint">Read controller parameters and edit values</string>
+    <string name="cext_chiajou_open">Open</string>
+    <string name="cext_chiajou_dialog_title">Chiajou controller tuning</string>
+    <string name="cext_chiajou_status">Status</string>
+    <string name="cext_chiajou_reread">Re-read</string>
+    <string name="cext_chiajou_count">Parameters %1$d · values read %2$d</string>
+    <string name="cext_chiajou_readonly">read-only</string>
+    <string name="cext_chiajou_new_value">New value</string>
+    <string name="cext_chiajou_value_hint">Enter a value in the controller unit</string>
+    <string name="cext_chiajou_current">Current %1$s</string>
+    <string name="cext_chiajou_write">Write</string>
+    <string name="cext_chiajou_cancel">Cancel</string>
+    <string name="cext_chiajou_close">Close</string>
 </resources>

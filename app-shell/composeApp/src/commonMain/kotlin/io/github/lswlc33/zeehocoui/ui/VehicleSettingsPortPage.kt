@@ -1,5 +1,7 @@
 package io.github.lswlc33.zeehocoui.vehicle.settings
 
+import io.github.lswlc33.zeehocoui.ui.rememberDevicePageFeedback
+
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +18,7 @@ import androidx.compose.ui.unit.dp
 import io.github.lswlc33.zeehocoui.ui.CouiPage
 import io.github.lswlc33.zeehocoui.ui.CouiTopBarStyle
 import io.github.lswlc33.zeehocoui.ui.MediaHomeSurfaceCard
-import io.github.lswlc33.zeehocoui.ui.VehicleLinkEntry
+// VehicleLinkEntry 已不使用（车机互联入口移除），import 同步去掉。
 import io.github.lswlc33.zeehocoui.ui.CouiOverlayDialog
 import io.github.lswlc33.zeehocoui.ui.home.HomeDashboardPreviewNotice
 import io.github.lswlc33.zeehocoui.resources.*
@@ -90,6 +92,12 @@ fun VehicleSettingsPage(
     wsFirmware: Boolean = false,
 ) {
     val state by port.state.collectAsState()
+    // 甲胄控制器参数表由宿主的本机外设链路发布，跟这个页面自己的云端读取互不影响。
+    val tuning by DeviceExternalTuning.state.collectAsState()
+    val pack by DeviceExternalPackFeed.state.collectAsState()
+    val meter by DeviceExternalMeterFeed.state.collectAsState()
+    val charger by DeviceExternalChargerFeed.state.collectAsState()
+    val deviceFeedback = rememberDevicePageFeedback()
     val identity = state.identity
     val model = state.model
     // Resource templates are resolved in composition so locale changes also update resolver labels.
@@ -179,9 +187,10 @@ fun VehicleSettingsPage(
         showUnavailable = showUnavailable,
         wsFirmware = wsFirmware && LocalAppHostCapabilities.current.allowsRoute("app_center"),
         vehicleLinkAvailable = LocalAppHostCapabilities.current.allowsRoute("vehicle_link"))
-    val projectionRoutesAvailable = LocalAppHostCapabilities.current.let { host ->
-        host.allowsRoute("projection_mirror") || host.allowsRoute("projection_car_link") || host.allowsRoute("projection_navigation")
-    }
+    // 「车机互联」入口已按需求移除；路由保留，不影响其他功能。
+    // val projectionRoutesAvailable = LocalAppHostCapabilities.current.let { host ->
+    //     host.allowsRoute("projection_mirror") || host.allowsRoute("projection_car_link") || host.allowsRoute("projection_navigation")
+    // }
     // Gate the refresh inside the gesture instead of removing the handler: a null handler swaps
     // the page list to another parent on every focus change, and detaching it mid-measure is what
     // the "node does not have an owner" crash comes from.
@@ -495,6 +504,24 @@ fun VehicleSettingsPage(
     VehicleSettingsPage(model = pageModel, text = text, onBack = onBack, modifier = modifier, bottomBar = bottomBar,
         loading = initialLoading || (!preview && !hasStableStructure), writingKeys = writingKeys, stateKey = identity, readOnly = preview, leadingItemCount = if (preview || state.demo || !hasVehicle) 1 else 0, searchContentVisible = searchState.isContentVisible, searchResultsVisible = searchState.isResultsVisible, searchFocus = searchFocus, searchFocusNonce = searchFocusNonce, onSearchFocusHandled = ::finishSearchFocus,
         onOffer = ::offer, onEdit = { editor = it; editorChoice = null; editorOpen = true }, onOpen = onOpen,
+        onOpenController = {
+            deviceFeedback.host(io.github.lswlc33.zeehocoui.platform.DeviceHostAction.ExternalSelectSlot, mapOf("slot" to "controller"))
+            onOpen("external_devices/controller")
+        },
+        controllerSummary = tuning.message.ifBlank { "点进去看实时数据、改控制器参数" },
+        pack = pack, meter = meter, charger = charger,
+        onOpenPack = {
+            deviceFeedback.host(io.github.lswlc33.zeehocoui.platform.DeviceHostAction.ExternalSelectSlot, mapOf("slot" to "pack"))
+            onOpen("external_devices/pack")
+        },
+        onOpenMeter = {
+            deviceFeedback.host(io.github.lswlc33.zeehocoui.platform.DeviceHostAction.ExternalSelectSlot, mapOf("slot" to "meter"))
+            onOpen("external_devices/meter")
+        },
+        onOpenCharger = {
+            deviceFeedback.host(io.github.lswlc33.zeehocoui.platform.DeviceHostAction.ExternalSelectSlot, mapOf("slot" to "charger"))
+            onOpen("external_devices/charger")
+        },
         platformRow = { row ->
             val spec = row.setting?.spec
             when {
@@ -536,7 +563,8 @@ fun VehicleSettingsPage(
             }
         },
         before = {
-            if (hasVehicle && !preview && !state.demo && projectionRoutesAvailable) item("vehicle-link-entry") { VehicleLinkEntry(onOpen = onOpen) }
+            // 「车机互联」入口已移除。
+            // if (hasVehicle && !preview && !state.demo && projectionRoutesAvailable) item("vehicle-link-entry") { VehicleLinkEntry(onOpen = onOpen) }
             if (preview || state.demo || !hasVehicle) item("settings-read-only") {
                 BasicComponent(title = string(if (!hasVehicle && !preview) VehicleSettingsText.cv_no_vehicle else VehicleSettingsText.csd_read_only),
                     modifier = Modifier.padding(horizontal = 20.dp))

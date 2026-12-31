@@ -31,7 +31,7 @@ internal val homeTiles = linkedMapOf(
     "external_device" to Res.string.device_parity_cgs_external_devices,
     "charging" to Res.string.home_charge_group,
     "duo" to Res.string.home_duo_group,
-    "links" to Res.string.home_links,
+    // 个人定制（只留 EZ3i）：原 "links" 卡片只放投屏/车机互联入口，EZ3i 无对应仪表，整张卡片移除。
     "battery" to Res.string.home_batt_button,
     "ride" to Res.string.home_ride_button,
     "tire" to Res.string.home_tire_button,

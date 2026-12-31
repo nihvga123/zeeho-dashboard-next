@@ -3,6 +3,10 @@
     <string name="cext_title">连接外部设备</string>
     <string name="cext_telemetry_title">外设电池数据</string>
     <string name="cext_voltage">电压 · V</string>
+    <string name="cext_soc">电量 · %</string>
+    <string name="cext_balancing">均衡</string>
+    <string name="cext_balance_on">均衡中</string>
+    <string name="cext_balance_off">未均衡</string>
     <string name="cext_current">电流 · A</string>
     <string name="cext_power">功率 · W</string>
     <string name="cext_delta">压差 · mV</string>
@@ -87,6 +91,9 @@
     <string name="cext_family_mingtang">明唐</string>
     <string name="cext_family_lanbao">蓝宝</string>
     <string name="cext_family_luxing">陆行</string>
+    <string name="cext_family_chiajou">甲胄控制器</string>
+    <string name="cext_family_lide">计量模块（电池e管家）</string>
+    <string name="cext_family_beiwa">充电器（贝瓦云充）</string>
     <string name="cext_family_xingheng">星恒</string>
     <string name="cext_family_zhiba">智霸</string>
     <string name="cext_family_shanchong">闪充</string>
@@ -97,4 +104,18 @@
     <string name="cext_retry_short">重试</string>
     <string name="cext_disconnect_short">断开</string>
     <string name="cext_forget_short">忘记</string>
+    <string name="cext_chiajou_entry_title">甲胄控制器调参</string>
+    <string name="cext_chiajou_entry_hint">读取控制器参数并修改数值</string>
+    <string name="cext_chiajou_open">打开</string>
+    <string name="cext_chiajou_dialog_title">甲胄控制器调参</string>
+    <string name="cext_chiajou_status">状态</string>
+    <string name="cext_chiajou_reread">重新读取</string>
+    <string name="cext_chiajou_count">参数 %1$d 项 · 已读值 %2$d 项</string>
+    <string name="cext_chiajou_readonly">只读</string>
+    <string name="cext_chiajou_new_value">新值</string>
+    <string name="cext_chiajou_value_hint">按控制器原单位填写</string>
+    <string name="cext_chiajou_current">当前值 %1$s</string>
+    <string name="cext_chiajou_write">写入</string>
+    <string name="cext_chiajou_cancel">取消</string>
+    <string name="cext_chiajou_close">关闭</string>
 </resources>

@@ -111,6 +111,7 @@ fun CouiExternalDevicesPage(
         }
     }
     val shownDevice = state.remembered ?: state.activeDevice
+    var tuningOpen by remember(controller) { mutableStateOf(false) }
     val scanActionLabel = when {
         state.scanning -> R.string.cext_stop_scan
         !state.permissionGranted && Build.VERSION.SDK_INT < 31 -> R.string.cext_allow_location_permission
@@ -123,6 +124,9 @@ fun CouiExternalDevicesPage(
         title = stringResource(R.string.cext_title), modifier = modifier, onBack = onBack,
         wide = isWideWindow(),
         overlays = {
+            if (shownDevice?.family == ExternalFamily.CHIAJOU) {
+                ChiajouTuningDialog(show = tuningOpen, onDismiss = { tuningOpen = false })
+            }
             val chosen = candidate
             val secretValid = family != ExternalFamily.LANBAO || externalSecretValid(secret)
             val families = listOf(ExternalFamily.UNKNOWN) + ExternalFamily.values().filter { it != ExternalFamily.UNKNOWN }
@@ -236,6 +240,20 @@ fun CouiExternalDevicesPage(
                     }
                 }
             }
+            if (shownDevice?.family == ExternalFamily.CHIAJOU) item(key = "external_chiajou_tuning") {
+                PreferenceCategory(title = stringResource(R.string.cext_chiajou_entry_title))
+                ExternalPreferenceCard {
+                    item {
+                        BasicComponent(
+                            title = stringResource(R.string.cext_chiajou_entry_title),
+                            summary = stringResource(R.string.cext_chiajou_entry_hint),
+                            endActions = {
+                                SmallSecondaryButton(stringResource(R.string.cext_chiajou_open)) { tuningOpen = true }
+                            },
+                        )
+                    }
+                }
+            }
             item(key = "external_scan_controls") {
                 PreferenceCategory(title = stringResource(R.string.cext_scan_title))
                 ExternalPreferenceCard {
@@ -312,6 +330,7 @@ private fun ExternalTelemetrySurface(
     val unknown = stringResource(R.string.cext_unknown_value)
     val reading = state.reading
     val values = listOf(
+        R.string.cext_soc to (reading.soc?.toString() ?: unknown),
         R.string.cext_voltage to externalNumber(reading.voltage, 2, unknown),
         R.string.cext_current to externalNumber(reading.current, 2, unknown),
         R.string.cext_power to externalNumber(reading.power, 0, unknown),
@@ -321,6 +340,11 @@ private fun ExternalTelemetrySurface(
             ExternalChargeState.CHARGING -> stringResource(R.string.cext_charging)
             ExternalChargeState.DISCHARGING -> stringResource(R.string.cext_discharging)
             ExternalChargeState.IDLE -> stringResource(R.string.cext_idle)
+            null -> unknown
+        },
+        R.string.cext_balancing to when (reading.balancing) {
+            true -> stringResource(R.string.cext_balance_on)
+            false -> stringResource(R.string.cext_balance_off)
             null -> unknown
         },
     )
@@ -380,6 +404,9 @@ private fun externalFamilyLabel(family: ExternalFamily): Int = when (family) {
     ExternalFamily.MINGTANG -> R.string.cext_family_mingtang
     ExternalFamily.LANBAO -> R.string.cext_family_lanbao
     ExternalFamily.LUXING -> R.string.cext_family_luxing
+    ExternalFamily.CHIAJOU -> R.string.cext_family_chiajou
+    ExternalFamily.LIDE -> R.string.cext_family_lide
+    ExternalFamily.BEIWA -> R.string.cext_family_beiwa
     ExternalFamily.XINGHENG -> R.string.cext_family_xingheng
     ExternalFamily.ZHIBA -> R.string.cext_family_zhiba
     ExternalFamily.SHANCHONG -> R.string.cext_family_shanchong
