@@ -22,7 +22,7 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.round
 
 @Composable
-internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideDayPage(rawDate: String, source: AppState, onBack: (() -> Unit)? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val date = androidRideDate(rawDate)
     val load = rememberAndroidRideLoad(source, androidRideDayRequests(rawDate))
     val state = load.state; val days = androidRideDays(state); val day = days.firstOrNull { it.date == date }

@@ -33,7 +33,7 @@ import org.jetbrains.compose.resources.stringResource
 internal fun AndroidRidePage(
     path: String,
     state: AppState,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     onOpen: (String) -> Unit,
     modifier: Modifier = Modifier,
     repository: AppRepository? = null,
@@ -71,7 +71,7 @@ internal fun rememberAndroidRideFeedback(load: AndroidRideLoad? = null): Android
 internal fun AndroidRideScaffold(
     title: String,
     state: AppState,
-    onBack: () -> Unit,
+    onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     feedback: AndroidRideFeedback = rememberAndroidRideFeedback(),
     overlays: @Composable () -> Unit = {},

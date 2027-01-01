@@ -64,14 +64,6 @@ fun HomeVehicleStatusRow(
             else -> Res.string.home_shared_charge_unknown
         }), safe = model.charging)
         Spacer(Modifier.weight(1f))
-        if (!hideSeatStatus) {
-            val seat = model.seatLock?.lowercase()
-            HomeStatusCapsule(stringResource(when (seat) {
-                "1", "true" -> Res.string.home_shared_seat_locked
-                "0", "false" -> Res.string.home_shared_seat_open
-                else -> Res.string.home_shared_seat_unknown
-            }), safe = seat in listOf("1", "true"), warning = seat in listOf("0", "false"))
-        }
         val lock = model.headLock?.lowercase()
         HomeStatusCapsule(stringResource(when (lock) {
             "1", "true" -> Res.string.home_shared_locked

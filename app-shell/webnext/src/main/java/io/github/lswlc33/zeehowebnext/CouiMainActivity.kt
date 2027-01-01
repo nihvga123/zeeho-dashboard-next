@@ -51,6 +51,7 @@ class CouiMainActivity : ComponentActivity() {
         val diagnostics = BuildConfig.DEBUG || BuildConfig.BUILD_TYPE == "profile"
         val startup = if (diagnostics && savedInstanceState == null) StartupReport() else null
         super.onCreate(savedInstanceState)
+        requestHighRefreshRate()
         DialogCoordinator.bindNative(this)
         nativeBridge = AndroidKmpNativeBridge(this)
         archiveBridge = AndroidSystemArchiveBridge(this, nativeBridge)
@@ -151,6 +152,16 @@ class CouiMainActivity : ComponentActivity() {
                     onBackHandler = { enabled, action -> canGoBack = enabled; sharedBack = action },
                 )
             }
+        }
+    }
+
+    /** 让窗口请求屏幕支持的最高刷新率，避免被系统锁在 60Hz（144Hz 屏跑 60Hz 会显得整个应用不跟手）。 */
+    private fun requestHighRefreshRate() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val display = windowManager.defaultDisplay
+        val best = display.supportedModes.maxByOrNull { it.refreshRate } ?: return
+        if (best.modeId != display.mode.modeId) {
+            window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
         }
     }
 

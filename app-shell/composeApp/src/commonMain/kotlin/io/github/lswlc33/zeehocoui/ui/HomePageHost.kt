@@ -241,10 +241,17 @@ internal fun HomePage(
             catch (_: Exception) { /* Unavailable months remain missing, never fabricated zeroes. */ }
         }
     }
-    val rideSamples = homeRideRequiredMonths(rideToday).flatMap { month ->
-        val rows = state.responses[homeRideMonthResponseKey(month)]?.takeIf { it.ok }?.obj()?.get("rideRecordList") as? JsonArray
-        rows.orEmpty().filterIsInstance<JsonObject>().map { row ->
-            HomeRideDay(row.text("date"), row.number("rideMileage"))
+    // Month rows are rebuilt only when a required month reply is actually replaced, never on
+    // unrelated recompositions of the home page.
+    val rideMonthReplies = homeRideRequiredMonths(rideToday).map { month ->
+        RideMonthReplyKey(state.responses[homeRideMonthResponseKey(month)])
+    }
+    val rideSamples = remember(rideToday, rideMonthReplies) {
+        rideMonthReplies.flatMap { key ->
+            val rows = key.reply?.takeIf { it.ok }?.obj()?.get("rideRecordList") as? JsonArray
+            rows.orEmpty().filterIsInstance<JsonObject>().map { row ->
+                HomeRideDay(row.text("date"), row.number("rideMileage"))
+            }
         }
     }
     val display = if (readOnlyPreview) firstRunPreviewDisplay() else homeVehicleDisplay(state)
@@ -671,6 +678,16 @@ internal fun HomePage(
 private fun Modifier.skeletonFill(alpha: State<Float>): Modifier {
     val color = COUITheme.colorScheme.labelTertiary
     return drawBehind { drawRect(color.copy(alpha = alpha.value)) }
+}
+
+/**
+ * Remember key for month ride replies. Replies are immutable and replaced (never mutated) by the
+ * repository, so comparing by identity is exact and avoids a deep JSON equality walk whenever the
+ * month data did not change.
+ */
+private class RideMonthReplyKey(val reply: AppReply?) {
+    override fun equals(other: Any?) = this === other
+    override fun hashCode(): Int = reply?.hashCode() ?: 0
 }
 
 @Composable

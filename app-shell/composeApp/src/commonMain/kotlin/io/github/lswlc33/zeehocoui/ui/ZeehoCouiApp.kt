@@ -27,6 +27,8 @@ import io.github.suqi8.coui.kmp.nav.core.NavDisplay
 import io.github.suqi8.coui.kmp.theme.COUITheme
 import io.github.suqi8.coui.kmp.utils.COUIPopupUtils.Companion.COUIPopupHost
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -51,22 +53,28 @@ public fun ZeehoCouiApp(
     onActiveRouteChanged: (String) -> Unit = {},
     initialRefresh: Deferred<Unit>? = null,
 ) {
-    val state by repository.state.collectAsState()
+    // The root collects only the low-frequency shell fields. High-frequency vehicle telemetry
+    // is collected inside the pages, so a poll tick cannot recompose this root and re-run
+    // every NavDisplay content lambda.
+    val rootSliceFlow = remember(repository) {
+        repository.state.map { it.toRootSlice() }.distinctUntilChanged()
+    }
+    val slice by rootSliceFlow.collectAsState(repository.state.value.toRootSlice())
     val surfaceTicket = if (surfaces != null) surfaces.pendingControl.collectAsState().value else null
     val surfaceError = if (surfaces != null) surfaces.state.collectAsState().value.errorCode else ""
-    val snackbar = remember(state.accountEpoch, state.vehicleEpoch) { SnackbarHostState() }
+    val snackbar = remember(slice.accountEpoch, slice.vehicleEpoch) { SnackbarHostState() }
     val currentSnackbar by rememberUpdatedState(snackbar)
-    val initialTask = rememberUiTask(snackbar, state.responses)
+    val initialTask = rememberUiTask(snackbar, slice.responses)
     val stack = rememberAppBackStack()
     val firmwareCenter = remember(files, stack) { FirmwareCenter(files) { (stack.lastOrNull() as? AppRoute)?.path.orEmpty() } }
     val activeRoute = stack.lastOrNull()
     DisposableEffect(projectionHost) { onDispose { projectionHost.close() } }
-    DisposableEffect(firmwareCenter, state.accountEpoch, state.vehicleEpoch) { onDispose { firmwareCenter.clear() } }
+    DisposableEffect(firmwareCenter, slice.accountEpoch, slice.vehicleEpoch) { onDispose { firmwareCenter.clear() } }
     LaunchedEffect(activeRoute) { if (activeRoute != AppRoute.OtaPush) firmwareCenter.clear() }
     var firmwareBackHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
     val registerFirmwareBackHandler = remember { { handler: (() -> Unit)? -> firmwareBackHandler = handler } }
     // Never save the visit with the navigation stack or the Home visibility preference.
-    var parkingVisit by remember(repository, state.historyIdentity(), state.mapVisible) { mutableStateOf<ParkingMapVisit?>(null) }
+    var parkingVisit by remember(repository, slice.historyIdentity, slice.mapVisible) { mutableStateOf<ParkingMapVisit?>(null) }
     fun popRoute() {
         parkingVisit = null
         if (stack.size > 1) stack.removeLastOrNull()
@@ -159,8 +167,8 @@ public fun ZeehoCouiApp(
             }
         }
     }
-    LaunchedEffect(snackbar, state.control) {
-        val result = state.control ?: return@LaunchedEffect
+    LaunchedEffect(snackbar, slice.control) {
+        val result = slice.control ?: return@LaunchedEffect
         val message = when (result.phase) {
             "ACKNOWLEDGED" -> Res.string.ios_control_accepted
             "FAILED" -> Res.string.ios_control_failed
@@ -193,7 +201,7 @@ public fun ZeehoCouiApp(
             LocalRideBackHandler provides registerRideBackHandler,
             LocalFirmwareCenter provides firmwareCenter,
             LocalFirmwareBackHandler provides registerFirmwareBackHandler,
-            LocalCouiBlurEnabled provides true,
+            LocalCouiBlurEnabled provides false,
             LocalCouiAppFeedback provides snackbar,
             LocalCouiThemePreferences provides preferences,
             LocalCouiThemePreferencesUpdater provides themeStore::update,
@@ -213,7 +221,7 @@ public fun ZeehoCouiApp(
                     NavDisplay(backStack = stack, onBack = ::back, modifier = Modifier.fillMaxSize()) {
                     appEntry(AppRoute.Home) {
                         io.github.lswlc33.zeehocoui.platform.LocalMediaHostPort.current.HomeWallpaper(Modifier.fillMaxSize()) {
-                            DashboardPage(repository, state, initialTask, surfaceTicket, surfaceError,
+                            DashboardPage(repository, initialTask, surfaceTicket, surfaceError,
                                 onDismissPending = { surfaces?.dismissPendingControl() }, onOpen = ::open,
                                 onOpenHiddenParking = ::openHiddenParking,
                                 widgetsAvailable = capabilities.widgets,
@@ -223,7 +231,7 @@ public fun ZeehoCouiApp(
                     for (route in sharedAndroidDestinations) {
                         appRouteEntry(route) { actual ->
                             CompositionLocalProvider(LocalParkingMapVisit provides parkingVisit.takeIf { actual == AppRoute.BigMap }) {
-                                SharedAndroidRoutePage(actual, repository, state, files, preferences, themeStore::update,
+                                SharedAndroidRoutePage(actual, repository, files, preferences, themeStore::update,
                                     surfaces, capabilities.diagnostics, if (actual == AppRoute.OtaPush) ::popRoute else ::back, ::openPath, unsupported)
                             }
                         }
@@ -232,7 +240,7 @@ public fun ZeehoCouiApp(
                     SharedCommonTopBarAppSettingsSheet(
                         show = appSettingsModal,
                         repository = repository,
-                        state = state,
+                        state = slice.toShellState(),
                         onDismiss = { appSettingsModal = false },
                         onDismissFinished = { appSettingsVisible = false },
                         onOpen = ::openPath,
@@ -294,3 +302,44 @@ internal fun controlResource(action: String): StringResource = when (action) {
     "lock" -> Res.string.home_dashboard_lock
     else -> Res.string.ios_horn
 }
+
+/**
+ * Low-frequency fields the shell reads: layout chrome, navigation-adjacent effects and the
+ * settings sheet. Collecting these instead of the full [AppState] keeps high-frequency vehicle
+ * telemetry (status/history/busy polling) from recomposing the root and every NavDisplay
+ * content lambda. Pages collect the full state themselves.
+ */
+private data class AppRootSlice(
+    val accountEpoch: Long,
+    val vehicleEpoch: Long,
+    val responses: Map<String, AppReply>,
+    val control: AppControlResult?,
+    val historyIdentity: AppFeatureIdentity?,
+    val mapVisible: Boolean,
+    val accounts: List<AppAccount>,
+    val vehicles: List<AppVehicle>,
+    val selectedVin: String,
+    val selectedVehicleAccountId: String,
+    val currentAccountId: String,
+    val failedAccountIds: Set<String>,
+    val accountsLoaded: Boolean,
+) {
+    /** The settings sheet and its helpers (accountLabel, VehicleDisplayModePreference,
+     *  SystemHostIdentity.capture) keep the AppState signature but only read these
+     *  low-frequency fields; high-frequency fields are intentionally left at their defaults. */
+    fun toShellState(): AppState = AppState(
+        accounts = accounts, currentAccountId = currentAccountId, vehicles = vehicles,
+        selectedVin = selectedVin, selectedVehicleAccountId = selectedVehicleAccountId,
+        responses = responses, accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch,
+        mapVisible = mapVisible, failedAccountIds = failedAccountIds,
+        accountsLoaded = accountsLoaded, control = control,
+    )
+}
+
+private fun AppState.toRootSlice(): AppRootSlice = AppRootSlice(
+    accountEpoch = accountEpoch, vehicleEpoch = vehicleEpoch, responses = responses,
+    control = control, historyIdentity = historyIdentity(), mapVisible = mapVisible,
+    accounts = accounts, vehicles = vehicles, selectedVin = selectedVin,
+    selectedVehicleAccountId = selectedVehicleAccountId, currentAccountId = currentAccountId,
+    failedAccountIds = failedAccountIds, accountsLoaded = accountsLoaded,
+)

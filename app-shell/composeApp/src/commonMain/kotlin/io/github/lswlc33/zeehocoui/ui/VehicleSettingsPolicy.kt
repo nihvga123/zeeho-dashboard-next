@@ -67,8 +67,6 @@ object CouiVehicleSettingPolicy {
     /** 只有 AE 系才有入口的页面（自定义驾驶模式、AE4/AE6 控制器调参）＋ 仪表/固件/壁纸等工具入口。 */
     private val nonEz3Entries = setOf(
         "custom-drive-mode", "local-controller",
-        // 本车没有坐垫感应，也不需要那条「声明无坐垫感知能力」的本机开关。
-        "local-seat-visibility",
         // 车辆设置里的工具入口：壁纸、仪表主题、应用中心、固件升级、音频工具
         "action-wallpaper", "action-theme", "action-app-center", "action-firmware", "action-audio",
     )
@@ -128,10 +126,10 @@ object CouiVehicleSettingPolicy {
         else -> false
     }
 
-    /** 用户指定开放 AE6 昔涟系列；这只控制入口样式，不代表实车兼容性已验证。 */
+    /** 用户指定开放 AE6 昔涟系列及 EZ3i；这只控制入口样式，不代表实车兼容性已验证。 */
     fun controllerSupported(model: String): Boolean {
         val normalized = normalizedModel(model)
-        return ae4ControllerSupported(model) || normalized.startsWith("AE6") || normalized.startsWith("昔涟")
+        return ae4ControllerSupported(model) || normalized.startsWith("AE6") || normalized.startsWith("昔涟") || normalized.startsWith("EZ3")
     }
 
     // 旧版可选档位，不是设备当前参数；null 代表原厂档。

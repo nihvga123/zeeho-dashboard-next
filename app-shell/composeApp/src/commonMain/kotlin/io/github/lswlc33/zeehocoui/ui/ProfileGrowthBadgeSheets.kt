@@ -668,6 +668,23 @@ private fun ProfilePanelNoData(message: String, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * 徽章图片内存缓存：同一张图只解码、包装一次，收起面板不清空。
+ * 再次打开时复用同一个 ImageBitmap，绘制直接命中显卡纹理缓存，不再重复上传。
+ */
+private object ProfileBadgeImageStore {
+    private val entries = mutableMapOf<String, ImageBitmap>()
+
+    fun get(url: String): ImageBitmap? = entries[url]
+
+    fun put(url: String, image: ImageBitmap) {
+        if (entries.size >= 96 && !entries.containsKey(url)) {
+            entries.remove(entries.keys.first())
+        }
+        entries[url] = image
+    }
+}
+
 @Composable
 private fun ProfileBadgeImage(
     state: AppState,
@@ -681,24 +698,40 @@ private fun ProfileBadgeImage(
     val repository = port.repository
     val identity = state.profileIdentity()
     val focused = LocalWindowInfo.current.isWindowFocused
-    var bitmap by remember(identity, url) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(identity, url) { mutableStateOf(ProfileBadgeImageStore.get(url)) }
     LaunchedEffect(identity, url, active, focused, host, repository) {
-        if (!active || !focused || host == null || !profileSocialAvatarUrlAllowed(url) || repository?.featureIdentityCurrent(identity) != true) {
+        if (!profileSocialAvatarUrlAllowed(url) || host == null || repository?.featureIdentityCurrent(identity) != true) {
             bitmap = null
             return@LaunchedEffect
         }
+        // 命中缓存：直接复用，不重新下载/解码，也不产生新的纹理上传。
+        val cached = ProfileBadgeImageStore.get(url)
+        if (cached != null) {
+            bitmap = cached
+            return@LaunchedEffect
+        }
+        if (!active || !focused) return@LaunchedEffect
         try {
             val loaded = host.loadProfileSocialImage(url)
-            if (repository.featureIdentityCurrent(identity)) bitmap = loaded
+            if (repository.featureIdentityCurrent(identity)) {
+                if (loaded != null) ProfileBadgeImageStore.put(url, loaded)
+                bitmap = loaded
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             bitmap = null
         }
     }
-    val filter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
+    // 灰度与半透明合并进一个颜色矩阵，避免每个徽章图各自开一层离屏 alpha 图层。
+    val filter = remember {
+        ColorFilter.colorMatrix(ColorMatrix().apply {
+            setToSaturation(0f)
+            set(3, 3, 0.58f)
+        })
+    }
     Box(
-        modifier.alpha(if (grayscale) 0.58f else 1f),
+        modifier,
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null) {
@@ -710,7 +743,13 @@ private fun ProfileBadgeImage(
                 colorFilter = if (grayscale) filter else null,
             )
         } else {
-            Icon(COUIIcons.Contacts, null, Modifier.size(24.dp), tint = COUITheme.colorScheme.labelTertiary)
+            Icon(
+                COUIIcons.Contacts,
+                null,
+                Modifier.size(24.dp),
+                tint = if (grayscale) COUITheme.colorScheme.labelTertiary.copy(alpha = 0.58f)
+                    else COUITheme.colorScheme.labelTertiary,
+            )
         }
     }
 }

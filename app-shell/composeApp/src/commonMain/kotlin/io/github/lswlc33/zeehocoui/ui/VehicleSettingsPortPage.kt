@@ -574,18 +574,7 @@ fun VehicleSettingsPage(
             CouiPage(title = string(VehicleSettingsText.cv_title), modifier = modifier, onBack = onBack, topBarStyle = CouiTopBarStyle.SettingsHome, bottomBar = bottomBar,
                 listState = listState,
                 snackbarHostState = snackbar, refreshing = pullRefreshing, onRefresh = pullRefresh,
-                topBarSearchState = searchState,
-                searchResults = searchRows,
-                topBarBottomContent = { TopAppBarSearchBar(query = query, onQueryChange = { query = it }, expanded = searching,
-                    onExpandedChange = { expanded -> searching = expanded; if (!expanded) { rememberSearchTerm(query); query = "" } },
-                    cancelText = stringResource(Res.string.secondary_coui_cancel),
-                    onSearch = { rememberSearchTerm(it) },
-                    label = searchHintLabel, hints = searchHistory) },
                 actions = {
-                    IconButton(onClick = { showUnavailable = !showUnavailable }, enabled = hasVehicle, material = true) {
-                        Icon(if (showUnavailable) COUIIcons.Hide else COUIIcons.Show,
-                            string(if (showUnavailable) VehicleSettingsText.csd_hide_unavailable else VehicleSettingsText.csd_show_unavailable))
-                    }
                     actions()
                 },
                 overlays = {

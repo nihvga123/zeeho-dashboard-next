@@ -12,6 +12,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import io.github.lswlc33.zeehocoui.ui.couiMaterialBlurDownscaled
 import io.github.suqi8.coui.kmp.blur.Backdrop
 import io.github.suqi8.coui.kmp.blur.LayerBackdrop
 import io.github.suqi8.coui.kmp.blur.MaterialBlendMode
@@ -41,6 +43,7 @@ val LocalCouiBlurEnabled = staticCompositionLocalOf { true }
 val LocalPageBackdrop = staticCompositionLocalOf<LayerBackdrop?> { null }
 
 /** Records the visible page base as well as its content, including a stationary wallpaper underlay. */
+@Suppress("INVISIBLE_MEMBER", "INVISIBLE_REFERENCE")
 @Composable
 fun rememberPageBackdrop(
     underlay: Backdrop? = null,
@@ -48,14 +51,24 @@ fun rememberPageBackdrop(
 ): LayerBackdrop? {
     if (!LocalCouiBlurEnabled.current || !isRuntimeShaderSupported()) return null
     val background = COUITheme.colorScheme.backgroundWithCard
-    return rememberLayerBackdrop {
-        drawRect(background)
-        // The wallpaper is a sibling, so drawContent alone cannot capture it. Use the backdrop
-        // API to align its coordinates during pager motion; never record a layer containing us.
-        if (underlay != null) {
-            with(underlay) { drawBackdrop(this@rememberLayerBackdrop, coordinates()) }
-        }
-        drawContent()
+    val graphicsLayer = rememberGraphicsLayer()
+    return remember(graphicsLayer, underlay, background) {
+        LayerBackdrop(
+            graphicsLayer = graphicsLayer,
+            onDraw = onDraw@{
+                drawRect(background)
+                // The wallpaper is a sibling, so drawContent alone cannot capture it. Use the backdrop
+                // API to align its coordinates during pager motion; never record a layer containing us.
+                if (underlay != null) {
+                    with(underlay) { drawBackdrop(this@onDraw, coordinates()) }
+                }
+                drawContent()
+            },
+            backgroundColor = { background },
+            // Record once and reuse the snapshot: scrolling only moves content, it does not need
+            // the backdrop re-recorded every frame (the page layer recording was the render-thread cost).
+            recordsContentOnce = { true },
+        )
     }
 }
 
@@ -109,7 +122,7 @@ fun panelBlur(style: (isDark: Boolean) -> MaterialBlurStyle): PanelBlur? {
     val backdrop = LocalPageBackdrop.current
     if (!LocalCouiBlurEnabled.current || backdrop == null || !isRuntimeShaderSupported()) return null
     return PanelBlur(
-        backgroundModifier = Modifier.couiMaterialBlur(
+        backgroundModifier = Modifier.couiMaterialBlurDownscaled(
             backdrop = backdrop,
             style = style(COUITheme.colorScheme.isDark),
         ),

@@ -19,7 +19,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /** Standalone records page. The Home current-charge entry uses HomeChargePanels below. */
 @Composable
-internal fun AndroidRideChargePage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier, initialSession: String = "") {
+internal fun AndroidRideChargePage(source: AppState, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier, initialSession: String = "") {
     val load = rememberAndroidRideLoad(source, range = "30d", includeAnalysis = true)
     val sessions = androidRideUiSessions(load.state)
     val ended = sessions?.filter { it.text("ended") != "false" }

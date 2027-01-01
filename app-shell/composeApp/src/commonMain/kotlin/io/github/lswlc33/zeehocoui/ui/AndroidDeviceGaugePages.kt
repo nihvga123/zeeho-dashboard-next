@@ -125,7 +125,7 @@ private fun rememberStableGaugeLights(raw: Double?): Set<Int> {
 }
 
 @Composable
-internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidDeviceGaugePage(state: AppState?, onBack: (() -> Unit)? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val feedback = rememberDevicePageFeedback()
     val unknown = stringResource(Res.string.device_parity_cg_unknown)
     val host = deviceHostSnapshot()
@@ -262,7 +262,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
     ) {
         Box(modifier.fillMaxSize().background(if (LocalMediaRootWallpaper.current) Color.Transparent else COUITheme.colorScheme.background)) {
     CouiPage(title = stringResource(gaugeTitle),
-        onBack = onBack, topBarStyle = CouiTopBarStyle.Small,
+        onBack = onBack, topBarStyle = CouiTopBarStyle.Large,
         modifier = Modifier.fillMaxSize().graphicsLayer {
             val scale = 1f + mediaPulseAmount * 0.004f
             scaleX = scale
@@ -297,7 +297,7 @@ internal fun AndroidDeviceGaugePage(state: AppState?, onBack: () -> Unit, onOpen
                 DialogButtonBar(
                     negative = DialogButtonBarAction(stringResource(Res.string.device_parity_cg_gen3_unsupported_exit)) {
                         showGen3UnsupportedDialog = false
-                        onBack()
+                        onBack?.invoke()
                     },
                     positive = DialogButtonBarAction(stringResource(Res.string.device_parity_cg_gen3_unsupported_ok), recommended = true) {
                         showGen3UnsupportedDialog = false

@@ -57,6 +57,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
+/** The Android root pager and sibling floating navigation, shared by both hosts. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun DashboardPage(
@@ -74,6 +75,7 @@ internal fun DashboardPage(
     preferences: CouiThemePreferences,
     onThemeChange: (CouiThemePreferences) -> Unit,
 ) {
+    // Page-level collection: the full state stays inside the visible page, not the shell root.
     val state by repository.state.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(1) }
     val pagerState = rememberPagerState(initialPage = tab) { 5 }
@@ -90,6 +92,8 @@ internal fun DashboardPage(
         !state.busy && !state.vehicleListRefreshing && !initialTask.busy && !task.busy && pendingControl == null &&
         tab == 1 && !pagerState.isScrollInProgress && settingsState.model.isNotBlank()
     val currentPrefetchReady by rememberUpdatedState(prefetchReady)
+    // Focus gates work, but is not part of the request identity. A focus bounce therefore
+    // cannot create a second read for the same vehicle/settings frame.
     LaunchedEffect(settingsPort, platformSettings, settingsState.identity, settingsState.model, tab) {
         snapshotFlow { currentPrefetchReady }.distinctUntilChanged().collectLatest { ready ->
             if (!ready) return@collectLatest
@@ -108,7 +112,7 @@ internal fun DashboardPage(
                 }
             }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { }
+            catch (_: Exception) { /* Page entry can retry; prefetch never changes the current screen. */ }
         }
     }
 
@@ -123,6 +127,8 @@ internal fun DashboardPage(
         snapshotFlow { pagerState.settledPage }
             .collect { settled -> if (settled != tab) tab = settled }
     }
+    // 手指滑动/惯性期间计入动效负载：毛玻璃降一档采样、后台定时刷新暂缓；
+    // 真正停下后再保持 150ms 才恢复，避免收尾瞬间反复切换。
     LaunchedEffect(pagerState) {
         var held = false
         try {
@@ -140,6 +146,7 @@ internal fun DashboardPage(
     val currentMediaSnapshot by currentMediaPort.snapshot.collectAsState()
     LaunchedEffect(currentMediaPort) {
         while (true) {
+            // 滑动/面板动画期间先不查询媒体会话，动效结束立即补一次；避免跨进程查询与状态回写撞在动效帧上。
             while (CouiMotionLoad.busy) kotlinx.coroutines.delay(80)
             currentMediaPort.refresh()
             kotlinx.coroutines.delay(900)
@@ -155,6 +162,8 @@ internal fun DashboardPage(
         }
         var firmwareChange by remember { mutableIntStateOf(0) }
         CouiNavigationMaterialHost(modifier = firmwareTransition(firmwareChange), navigationBar = {
+            // 5 页 Tab：0=媒体 1=爱车 2=车辆设置 3=我的 4=投屏
+            // 一条悬浮长条装 5 个图标，只留图标无文字，选中态用水滴滑块高亮。
             Box(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .padding(horizontal = 16.dp)
@@ -168,8 +177,11 @@ internal fun DashboardPage(
                 Box(Modifier.fillMaxSize()) {
                     HorizontalPager(state = pagerState, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 0, userScrollEnabled = false, key = { it }) { page ->
                         val bar = rememberSharedCommonTopBarState()
+                        // 5 页映射：0=媒体(占位) 1=爱车 2=车辆设置 3=我的 4=投屏(占位)
+                        // 右上角按页：爱车(1)->信封 设置(2)->衣服 我的(3)->齿轮；媒体(0)与投屏(4)无动作
                         val headerPage = when (page) { 1 -> 0; 2 -> 1; 3 -> 2; else -> -1 }
                         val header: @Composable RowScope.() -> Unit = {
+                            // 右上角按页拆分：爱车页信封 / 设置页衣服 / 我的页齿轮；头像广告入口已移除。
                             SharedCommonTopBarActions(bar, activePage = headerPage)
                         }
                         val overlays: @Composable () -> Unit = {
@@ -210,11 +222,18 @@ internal fun DashboardPage(
     }
 }
 
+/**
+ * 悬浮 Dock：一条圆角长条装 5 个图标，只留图标无文字。
+ * 选中项背后一个胶囊：切页时整块胶囊直接平移 300ms 到新图标位置，不做收点/展开。
+ * 滑块位置按 5 等分槽位动态插值，不写死坐标。
+ */
 @Composable
 private fun FloatingDock(pagerState: PagerState, twinGaugeSupported: Boolean, onTab: (Int) -> Unit) {
     val primary = COUITheme.colorScheme.primary
     val bg = COUITheme.colorScheme.backgroundWithCard
     var dockWidth by remember { mutableStateOf(0f) }
+
+    // 色块位置：只在页面 settle 后跳到新位置，不跟手。
     val pillPosition = pagerState.settledPage.toFloat()
 
     Box(
@@ -230,6 +249,7 @@ private fun FloatingDock(pagerState: PagerState, twinGaugeSupported: Boolean, on
             CouiMaterialSymbols.Settings, COUIIcons.Contacts,
             if (twinGaugeSupported) COUIIcons.ScreenMirroring else COUIIcons.Tasks)
 
+        // 5 个 weight(1f) 的图标真等分 Dock 宽度，槽位中心 = (index + 0.5) * slotW。
         val slotW = if (dockWidth > 0f) dockWidth / 5f else 0f
         val pillCenterX = (pillPosition + 0.5f) * slotW
 
@@ -279,3 +299,5 @@ private fun FloatingDock(pagerState: PagerState, twinGaugeSupported: Boolean, on
         }
     }
 }
+
+

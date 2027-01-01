@@ -73,22 +73,6 @@ internal class SharedCommonTopBarState {
 @Composable
 internal fun rememberSharedCommonTopBarState(): SharedCommonTopBarState = remember { SharedCommonTopBarState() }
 
-/** Optional original sheet controller for callers that put the sheets in their page overlay slot. */
-@Composable
-internal fun SharedCommonTopBarActions(
-    bar: SharedCommonTopBarState,
-    unread: Int? = null,
-    trailing: @Composable RowScope.() -> Unit = {},
-) {
-    SharedCommonTopBarActionButtons(
-        onMessages = { bar.theme = false; bar.settings = false; bar.messages = true },
-        onTheme = { bar.messages = false; bar.settings = false; bar.theme = true },
-        onSettings = { bar.messages = false; bar.theme = false; bar.settings = true },
-        unread = null,
-        trailing = trailing,
-    )
-}
-
 @Composable
 private fun SharedCommonTopBarActionButtons(
     onMessages: () -> Unit,
@@ -117,6 +101,69 @@ private fun SharedCommonTopBarActionButtons(
         IconButton(onClick = onTheme, material = true) { Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme)) }
         IconButton(onClick = onSettings, material = true) { Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings)) }
         trailing()
+    }
+}
+
+/**
+ * 按页拆分的右上角动作区：
+ * 爱车页(0) 只显示信封、设置页(1) 只显示衣服、我的页(2) 只显示齿轮。
+ * 图标本身是常驻宿主（避免每次切换重新组合 IconButton），只让其图层透明度与位移在两页间交叉淡入淡出。
+ */
+@Composable
+internal fun SharedCommonTopBarActions(
+    bar: SharedCommonTopBarState,
+    activePage: Int,
+    unread: Int? = null,
+) {
+    // 各页顶栏样式不同（Large / Small / SettingsHome），库里给 actions 槽的内边距天生不一样，
+    // 导致同一个图标在三页的右边距分别是 0dp / 20dp / 12dp。这里按页补偿，统一到今日骑行页
+    // 刷新图标的位置（图标框右边缘距屏幕右 12dp，上边缘 41dp）。
+    val dx = when (activePage) {
+        0 -> 16.dp // 爱车页 Small 顶栏：实测图标本体偏左 28dp，向右补偿
+        1 -> 8.dp // 设置页 SettingsHome 顶栏：实测偏左 8dp，向右补偿
+        else -> 0.dp // 我的页：本来就与基准一致
+    }
+    Row(
+        Modifier.offset(x = dx),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val fadeMs = 180
+        // 信封：只在爱车页出现
+        androidx.compose.animation.Crossfade(targetState = activePage == 0, animationSpec = androidx.compose.animation.core.tween(fadeMs)) { show ->
+            if (show) {
+                Box {
+                    IconButton(onClick = { bar.theme = false; bar.settings = false; bar.messages = true }) {
+                        Icon(COUIIcons.Email, stringResource(Res.string.secondary_cmi_messages_pending))
+                    }
+                    if (unread != null && unread > 0) Box(
+                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                            .defaultMinSize(minWidth = 15.dp, minHeight = 15.dp)
+                            .clip(CircleShape).background(COUITheme.colorScheme.primary).padding(horizontal = 3.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        RollingMetric(if (unread > 99) "99+" else unread.toString(), style = COUITheme.textStyles.bodyXS,
+                            color = COUITheme.colorScheme.onPrimary)
+                    }
+                }
+            }
+        }
+        // 衣服：只在设置页出现
+        androidx.compose.animation.Crossfade(targetState = activePage == 1, animationSpec = androidx.compose.animation.core.tween(fadeMs)) { show ->
+            if (show) {
+                IconButton(onClick = { bar.messages = false; bar.settings = false; bar.theme = true }) {
+                    Icon(COUIIcons.Theme, stringResource(Res.string.secondary_home_topbar_theme))
+                }
+            }
+        }
+        // 齿轮：只在我的页出现
+        androidx.compose.animation.Crossfade(targetState = activePage == 2, animationSpec = androidx.compose.animation.core.tween(fadeMs)) { show ->
+            if (show) {
+                IconButton(onClick = { bar.messages = false; bar.theme = false; bar.settings = true }) {
+                    Icon(COUIIcons.Settings, stringResource(Res.string.secondary_home_topbar_settings))
+                }
+            }
+        }
     }
 }
 

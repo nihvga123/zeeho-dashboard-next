@@ -1,18 +1,18 @@
 // COUI 17 对话框统一入口：把页面毛玻璃材质接到每一个确认/输入对话框上。
 package io.github.lswlc33.zeehocoui.ui
 
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
-import io.github.suqi8.coui.kmp.layout.DialogDefaults
-import io.github.suqi8.coui.kmp.overlay.OverlayDialog
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.github.suqi8.coui.kmp.blur.MaterialBlurDefaults
+import io.github.suqi8.coui.kmp.layout.DialogDefaults
+import io.github.suqi8.coui.kmp.overlay.OverlayDialog
 
 /**
  * 页面内对话框的统一封装：内部先取 [panelBlur]，拿到 COUI 17 材质就把透明底 + 模糊背景 +
@@ -52,8 +52,13 @@ fun CouiOverlayDialog(
     }
 }
 
-/** Keep composed in the page overlays slot until the native exit animation finishes. */
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+/**
+ * 底部面板统一封装：拖动条 + 标题 + 可拖拽 + 滚动到顶继续下拉关闭 + 材质描边。
+ *
+ * 内容交给 [CouiResidentBottomSheet] 常驻组合：面板打开时不再现场组合与测量，
+ * 所有走本封装的面板（通知 / 主题 / 设置 / 徽章等）一起受益。
+ * 调用点必须一直留在组合里（不能用 if (show) 包住），收起动画结束前不能移除。
+ */
 @Composable
 internal fun CouiBottomSheet(
     show: Boolean,
@@ -70,35 +75,31 @@ internal fun CouiBottomSheet(
 ) {
     val blur = panelBlur(MaterialBlurDefaults::bottomSheet)
     val scroll = rememberScrollState()
-    CouiOverlayLifetime {
-        io.github.suqi8.coui.kmp.overlay.OverlayBottomSheet(
-            show = show,
-            modifier = if (heightFraction == null) modifier else modifier.fillMaxHeight(heightFraction.coerceIn(0.1f, 1f)),
-            title = title,
-            startAction = startAction,
-            endAction = endAction,
-            onDismissRequest = onDismiss,
-            onDismissFinished = onDismissFinished,
-            showDragHandle = true,
-            showInMaxHeight = heightFraction != null,
-            dismissOnClickOutside = true,
-            draggable = true,
-            enablePullUp = heightFraction == null,
-            enableNestedScroll = true,
-            backgroundModifier = blur?.backgroundModifier ?: Modifier,
-            backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.BottomSheetDefaults.backgroundColor(),
-            materialStroke = blur != null,
-        ) {
-            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth()
+    CouiResidentBottomSheet(
+        show = show,
+        onDismiss = onDismiss,
+        modifier = modifier,
+        title = title,
+        onDismissFinished = onDismissFinished,
+        heightFraction = heightFraction,
+        startAction = startAction,
+        endAction = endAction,
+        backgroundModifier = blur?.backgroundModifier ?: Modifier,
+        backgroundColor = blur?.backgroundColor ?: io.github.suqi8.coui.kmp.layout.BottomSheetDefaults.backgroundColor(),
+        materialStroke = blur != null,
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
                 .then(if (scrollContent) Modifier.verticalScroll(scroll) else Modifier.fillMaxHeight())
-                .padding(bottom = 36.dp)) {
-                if (!subtitle.isNullOrBlank()) io.github.suqi8.coui.kmp.basic.Text(
-                    text = subtitle, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyS,
-                    color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary,
-                )
-                content()
-            }
+                .padding(bottom = 24.dp),
+        ) {
+            if (!subtitle.isNullOrBlank()) io.github.suqi8.coui.kmp.basic.Text(
+                text = subtitle,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
+                style = io.github.suqi8.coui.kmp.theme.COUITheme.textStyles.bodyS,
+                color = io.github.suqi8.coui.kmp.theme.COUITheme.colorScheme.labelSecondary,
+            )
+            content()
         }
     }
 }

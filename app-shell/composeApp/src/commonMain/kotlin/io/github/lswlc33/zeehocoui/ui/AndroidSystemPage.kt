@@ -39,7 +39,20 @@ public fun AndroidSystemPage(route: String, state: AppState, onBack: () -> Unit,
             route == "background" -> BackgroundProtectionPage(state, onBack, onOpen, modifier)
             route == "notifications" -> AndroidNotificationsPage(state, onBack, onOpen, modifier)
             route == "notification_history" -> AndroidNotificationHistoryPage(state, onBack, modifier)
-            route == "widgets" -> AndroidSystemWidgetsPage(state, onBack, modifier)
+            route == "widgets" -> {
+                // widgets 页只读 vehicles + 身份等低频字段；用 remember 缓存稳定切片，阻止高频遥测触发整页重组。
+                val widgetsState = remember(
+                    state.vehicles, state.currentAccountId, state.accountEpoch,
+                    state.selectedVin, state.selectedVehicleAccountId, state.vehicleEpoch,
+                ) {
+                    state.copy(
+                        responses = emptyMap(), busy = false, error = "", updatedAt = 0,
+                        mapVisible = false, vehicleListRefreshing = false,
+                        status = null, history = emptyList(), control = null,
+                    )
+                }
+                AndroidSystemWidgetsPage(widgetsState, onBack, modifier)
+            }
             else -> AndroidSystemUtilityPage(route, state, onBack, modifier, onOpen)
         }
     }

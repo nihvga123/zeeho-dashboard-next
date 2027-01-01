@@ -90,7 +90,6 @@ internal val sharedAndroidDestinations: List<AppRoute> = listOf(
 internal fun SharedAndroidRoutePage(
     route: AppRoute,
     repository: AppRepository,
-    state: AppState,
     files: PlatformFileExchange,
     preferences: CouiThemePreferences,
     onThemeChange: (CouiThemePreferences) -> Unit,
@@ -100,6 +99,9 @@ internal fun SharedAndroidRoutePage(
     onOpen: (String) -> Unit,
     onUnsupported: (String) -> Unit,
 ) {
+    // Page-level collection: each destination reads the full state itself, keeping
+    // high-frequency telemetry out of the shell root.
+    val state by repository.state.collectAsState()
     val scope = rememberCoroutineScope()
     val currentOpen by rememberUpdatedState(onOpen)
     val settingsPort = remember(repository, scope) { repository.vehicleSettingsPort(scope) { currentOpen(it) } }

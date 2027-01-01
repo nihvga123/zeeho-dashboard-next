@@ -10,7 +10,7 @@ import io.github.suqi8.coui.kmp.basic.*
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-internal fun AndroidRideTelemetryPage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideTelemetryPage(source: AppState, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     var range by remember { mutableIntStateOf(0) }
     var showVoltage by remember { mutableStateOf(true) }
     var showTemperature by remember { mutableStateOf(true) }

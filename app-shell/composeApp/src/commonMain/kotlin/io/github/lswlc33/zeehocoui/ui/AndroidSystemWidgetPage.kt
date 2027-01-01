@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -101,14 +102,23 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
         previewJob?.cancel()
         previewJob = scope.launch { reloadPreview() }
     }
-    LaunchedEffect(widget, effectiveSize, charging, windowFocused) {
+    val widgetKey = remember(widget) { widget?.hashCode() }
+    LaunchedEffect(widgetKey, effectiveSize, charging, windowFocused) {
         if (windowFocused) requestPreview() else previewJob?.cancel()
     }
     val preview = previewState.snapshotFor(id, previewSizeKey)
     val previewLoading = previewState.loadingFor(id, previewSizeKey)
-    val image = remember(preview) {
-        preview?.takeIf { it.systemFlag("ok") }?.systemText("base64")
-            ?.takeIf(String::isNotBlank)?.let { runCatching { Base64.decode(it).decodeToImageBitmap() }.getOrNull() }
+    // Decode off the main thread and only when the image content actually changes: poll ticks
+    // replace the JsonObject instances without changing content, so neither the fetch trigger
+    // above nor this decoder may key on object identity.
+    val previewBase64 = preview?.takeIf { it.systemFlag("ok") }?.systemText("base64")?.takeIf(String::isNotBlank)
+    var image by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(previewBase64) {
+        val payload = previewBase64 ?: run { image = null; return@LaunchedEffect }
+        val decoded = withContext(Dispatchers.Default) {
+            runCatching { Base64.decode(payload).decodeToImageBitmap() }.getOrNull()
+        }
+        if (decoded != null) image = decoded
     }
     val samplePreview = preview?.systemText("source") == "sample"
     val (pulling, onPullRefresh) = rememberCouiPullRefresh(session.busy || previewLoading) {
@@ -141,9 +151,10 @@ internal fun AndroidSystemWidgetsPage(state: AppState, onBack: () -> Unit, modif
             PreferenceCategory(title = stringResource(Res.string.asp_cws_preview))
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (image != null) Image(bitmap = image, contentDescription = stringResource(Res.string.asp_cws_preview), modifier = Modifier.widthIn(max = when (effectiveSize) { "1x1" -> 68.dp; "2x2" -> 140.dp; else -> 280.dp }).fillMaxWidth().aspectRatio(image.width.toFloat() / image.height).heightIn(max = 400.dp))
+                    val resolvedImage = image
+                    if (resolvedImage != null) Image(bitmap = resolvedImage, contentDescription = stringResource(Res.string.asp_cws_preview), modifier = Modifier.widthIn(max = when (effectiveSize) { "1x1" -> 68.dp; "2x2" -> 140.dp; else -> 280.dp }).fillMaxWidth().aspectRatio(resolvedImage.width.toFloat() / resolvedImage.height).heightIn(max = 400.dp))
                     else if (!previewLoading) Text(stringResource(Res.string.asp_widget_preview_unavailable), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
-                    if (image != null) Text(stringResource(if (samplePreview) Res.string.sys_panel_preview_sample else Res.string.sys_panel_preview_snapshot), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
+                    if (resolvedImage != null) Text(stringResource(if (samplePreview) Res.string.sys_panel_preview_sample else Res.string.sys_panel_preview_snapshot), style = COUITheme.textStyles.bodyM, color = COUITheme.colorScheme.labelSecondary)
                 }
             }
         }

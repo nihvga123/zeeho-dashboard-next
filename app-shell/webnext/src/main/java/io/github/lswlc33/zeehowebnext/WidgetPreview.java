@@ -29,6 +29,14 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
     // 一个待绘制请求、一个结果；连续调桥时不把 Bitmap/base64 或 UI Runnable 堆成队列。
     private Request current;
     private String result;
+    // PNG 压缩 + Base64 编码是渲染大头，放后台单线程执行；绘制本身仍必须留在主线程。
+    private final java.util.concurrent.ExecutorService encodePool =
+        java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+            Thread worker = new Thread(task, "widget-preview-encode");
+            worker.setPriority(Thread.NORM_PRIORITY - 1);
+            worker.setDaemon(true);
+            return worker;
+        });
     // 网页拿到 PNG 后只轮询设置；宿主观察快照不能随过期请求一起丢掉。
     private int observedHostId;
     private WidgetTheme.Size observedHostSize;
@@ -245,25 +253,56 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
                     request.status, request.size, car, tight);
             }
         }
-        String rendered;
+        Draft draft;
         try {
-            rendered = render(request, remote);
+            draft = render(request, remote);
         } catch (Exception | OutOfMemoryError e) {
-            rendered = error(request.ticket, "render_failed");
+            synchronized (NativeStore.LOCK) {
+                synchronized (this) {
+                    if (current == request) result = error(request.ticket, "render_failed");
+                }
+            }
+            return;
+        }
+        encodePool.execute(() -> publish(draft));
+    }
+
+    /** 主线程产出的待编码草稿；后台线程补 base64 后按既有锁序发布。 */
+    private static final class Draft {
+        final Request request;
+        final Bitmap bitmap;
+        final JSONObject meta;
+        Draft(Request request, Bitmap bitmap, JSONObject meta) {
+            this.request = request;
+            this.bitmap = bitmap;
+            this.meta = meta;
+        }
+    }
+
+    /** 后台线程：PNG 压缩 + Base64 编码（渲染大头），随后发布；请求已换代或失效则丢弃。 */
+    private void publish(Draft draft) {
+        String rendered;
+        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+            if (!draft.bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)) throw new IllegalStateException("PNG failed");
+            rendered = draft.meta.put("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)).toString();
+        } catch (Exception | OutOfMemoryError e) {
+            rendered = error(draft.request.ticket, "render_failed");
+        } finally {
+            draft.bitmap.recycle();
         }
         synchronized (NativeStore.LOCK) {
             synchronized (this) {
-                // 较新的 begin 已替换请求时，旧 Canvas 结果直接丢弃。
-                if (current != request) return;
-                if (!valid(request)) {
+                if (current != draft.request) return;
+                if (!valid(draft.request)) {
                     current = null;
-                    result = error(request.ticket, "stale");
+                    result = error(draft.request.ticket, "stale");
                 } else result = rendered;
             }
         }
     }
 
-    private String render(Request r, RemoteViews remote) throws Exception {
+    /** 主线程只做测量、布局、绘制和拼装轻量元数据；PNG 压缩与 Base64 编码交给后台线程。 */
+    private Draft render(Request r, RemoteViews remote) throws Exception {
         if (Looper.myLooper() != Looper.getMainLooper()) throw new IllegalStateException("UI thread required");
         float density = r.host.density;
         int nominalWidth = Math.max(1, Math.round(WidgetTheme.widthDp(r.size) * density));
@@ -293,13 +332,13 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
         int width = Math.max(1, Math.round(measuredWidth * scale));
         int height = Math.max(1, Math.round(measuredHeight * scale));
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
-        try (ByteArrayOutputStream bytes = new ByteArrayOutputStream()) {
+        JSONObject meta = new JSONObject();
+        try {
             Canvas canvas = new Canvas(bitmap);
             canvas.scale(width / (float) measuredWidth, height / (float) measuredHeight);
             view.draw(canvas);
-            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, bytes)) throw new IllegalStateException("PNG failed");
-            return new JSONObject().put("ticket", r.ticket).put("done", true).put("ok", true)
-                .put("previewOnly", true).put("base64", Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP))
+            meta.put("ticket", r.ticket).put("done", true).put("ok", true)
+                .put("previewOnly", true)
                 .put("width", width).put("height", height).put("source", r.source)
                 .put("widgetId", r.id).put("size", sizeKey(r.size))
                 .put("nominalWidth", nominalWidth).put("nominalHeight", nominalHeight)
@@ -311,9 +350,11 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
                 .put("fittedWidthDp", fitted[0]).put("fittedHeightDp", fitted[1])
                 .put("hostOrientation", r.host.orientation)
                 .put("desiredHeight", desiredHeight).put("contentExpanded", false)
-                .put("updatedAt", r.status.updatedAt).put("caption", r.caption).toString();
-        } finally {
+                .put("updatedAt", r.status.updatedAt).put("caption", r.caption);
+            return new Draft(r, bitmap, meta);
+        } catch (Exception | OutOfMemoryError e) {
             bitmap.recycle();
+            throw e;
         }
     }
 
@@ -364,6 +405,7 @@ final class WidgetPreview implements Application.ActivityLifecycleCallbacks, Aut
             drop();
         }
         activity.getApplication().unregisterActivityLifecycleCallbacks(this);
+        encodePool.shutdownNow();
     }
     @Override public void onActivityCreated(Activity a, Bundle b) { }
     @Override public void onActivityStarted(Activity a) { }

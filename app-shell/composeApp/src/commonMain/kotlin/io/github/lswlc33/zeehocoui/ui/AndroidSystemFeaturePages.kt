@@ -184,6 +184,26 @@ private suspend fun mutateSystemMessages(
     }
 }
 
+/** 通知面板的列表快照：再次打开先展示上次内容，再后台静默刷新，数据没变就不触发重排。 */
+private class CachedMessageList(
+    val rows: List<AndroidSystemMessage>,
+    val loaded: Boolean,
+    val hasMore: Boolean,
+    val nextPage: Int,
+    val fingerprints: Set<String>,
+)
+
+private object AndroidMessageListCache {
+    private val entries = mutableMapOf<String, CachedMessageList>()
+
+    fun get(key: String): CachedMessageList? = entries[key]
+
+    fun put(key: String, value: CachedMessageList) {
+        if (entries.size >= 16 && !entries.containsKey(key)) entries.remove(entries.keys.first())
+        entries[key] = value
+    }
+}
+
 @Composable
 private fun AndroidSystemMessageInbox(
     state: AppState,
@@ -209,6 +229,7 @@ private fun AndroidSystemMessageInbox(
     var readJob by remember { mutableStateOf<Job?>(null) }
     var detail by remember { mutableStateOf<AndroidSystemMessage?>(null) }
     var channel by remember(identity) { mutableStateOf(AndroidMessageChannel.VEHICLE) }
+    val cacheKey = remember(systemIdentity, channel) { "msg:${systemIdentity.hashCode()}:${channel.kind}" }
     val listState = rememberLazyListState()
     fun current(): Boolean = active.value && identity != null && repository?.featureIdentityCurrent(identity) == true
     fun mark(ids: Set<String>) {
@@ -235,7 +256,7 @@ private fun AndroidSystemMessageInbox(
         detail = null
         onDismiss()
     }
-    fun load(reset: Boolean) {
+    fun load(reset: Boolean, silent: Boolean = false) {
         val repo = repository ?: return
         val captured = identity ?: return
         val kind = channel.kind
@@ -243,15 +264,23 @@ private fun AndroidSystemMessageInbox(
         if (reset) { readJob?.cancel(); generation++ }
         val run = generation
         val page = if (reset) 1 else nextPage
-        busy = true; issue = null
+        if (!silent) busy = true
+        issue = null
         readJob = scope.launch {
             try {
                 val channelParams = mapOf("messageKind" to kind.toString())
                 val reply = repo.callFeature(captured, "msg_list", channelParams + mapOf("page" to page.toString(), "pageSize" to "20"))
                 check(reply.ok)
-                val data = reply.obj()
-                val raw = data["messageVOList"] as? JsonArray ?: data["list"] as? JsonArray ?: error("MESSAGE_PAGE_INVALID")
-                val parsed = androidSystemMessages(state.copy(responses = mapOf("msg_list" to reply)), kind)
+                // 回复的 JSON 解析与大列表拼装放后台线程：主线程只做状态赋值，避免回复到达那帧卡顿。
+                val decoded = withContext(Dispatchers.Default) {
+                    val data = reply.obj()
+                    val raw = data["messageVOList"] as? JsonArray ?: data["list"] as? JsonArray ?: error("MESSAGE_PAGE_INVALID")
+                    val parsed = androidSystemMessages(state.copy(responses = mapOf("msg_list" to reply)), kind)
+                    Triple(data, raw, parsed)
+                }
+                val data = decoded.first
+                val raw = decoded.second
+                val parsed = decoded.third
                 ensureActive()
                 if (!current() || generation != run) return@launch
                 val merged = linkedMapOf<String, AndroidSystemMessage>()
@@ -267,9 +296,10 @@ private fun AndroidSystemMessageInbox(
                 nextPage = page + 1; loaded = true
                 hasMore = !repeated && !systemMessagePageTerminal(data, raw.size, page, 20)
                 if (repeated) issue = Res.string.sys_panel_message_repeated
+                AndroidMessageListCache.put(cacheKey, CachedMessageList(rows, true, hasMore, nextPage, fingerprints))
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (current() && generation == run) issue = Res.string.sys_panel_message_failed }
-            finally { if (generation == run) busy = false }
+            finally { if (generation == run && !silent) busy = false }
         }
     }
     fun mutate(endpoint: String, messageId: String? = null, dismissAfter: Boolean = false) {
@@ -290,6 +320,7 @@ private fun AndroidSystemMessageInbox(
                     hasMore = !result.pagesComplete
                     nextPage = ((rows.size + 19) / 20 + 1).coerceAtLeast(2)
                     fingerprints = emptySet()
+                    AndroidMessageListCache.put(cacheKey, CachedMessageList(rows, true, hasMore, nextPage, fingerprints))
                 }
                 when (result.outcome) {
                     SystemMessageMutationOutcome.VERIFIED -> {
@@ -305,12 +336,63 @@ private fun AndroidSystemMessageInbox(
             finally { if (generation == run) busy = false }
         }
     }
+    // 面板未打开时先静默把第一页拉好放进缓存：打开时内容已经在手，后台刷新若数据没变不触发重排。
+    LaunchedEffect(identity, channel, cacheKey) {
+        if (show) return@LaunchedEffect
+        val repo = repository ?: return@LaunchedEffect
+        val captured = identity ?: return@LaunchedEffect
+        if (state.account == null || !repo.featureIdentityCurrent(captured)) return@LaunchedEffect
+        if (AndroidMessageListCache.get(cacheKey) != null) return@LaunchedEffect
+        try {
+            val kind = channel.kind
+            val reply = repo.callFeature(captured, "msg_list", mapOf("messageKind" to kind.toString(), "page" to "1", "pageSize" to "20"))
+            if (!reply.ok || !repo.featureIdentityCurrent(captured)) return@LaunchedEffect
+            val decoded = withContext(Dispatchers.Default) {
+                val data = reply.obj()
+                val raw = data["messageVOList"] as? JsonArray ?: data["list"] as? JsonArray ?: return@withContext null
+                val parsed = androidSystemMessages(state.copy(responses = mapOf("msg_list" to reply)), kind)
+                Triple(data, raw, parsed)
+            } ?: return@LaunchedEffect
+            val data = decoded.first
+            val raw = decoded.second
+            val parsed = decoded.third
+            if (!repo.featureIdentityCurrent(captured)) return@LaunchedEffect
+            val cached = CachedMessageList(
+                rows = parsed.rows,
+                loaded = true,
+                hasMore = !systemMessagePageTerminal(data, raw.size, 1, 20),
+                nextPage = 2,
+                fingerprints = setOf(raw.toString()),
+            )
+            AndroidMessageListCache.put(cacheKey, cached)
+            // 预取结果直接灌进隐藏中的常驻内容：真正的组合与测量在面板打开前就完成。
+            if (!show) {
+                rows = cached.rows; loaded = cached.loaded; hasMore = cached.hasMore
+                nextPage = cached.nextPage; fingerprints = cached.fingerprints
+            }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* 预取失败不打扰用户，打开时再正常加载 */ }
+    }
     LaunchedEffect(show, identity, channel) {
         if (show) {
             readJob?.cancel(); generation++
-            detail = null; issue = null; localReads = emptySet(); loaded = false; hasMore = true
-            nextPage = 1; fingerprints = emptySet(); rows = emptyList()
-            load(true)
+            detail = null; issue = null; localReads = emptySet()
+            val cached = AndroidMessageListCache.get(cacheKey)
+            if (cached != null) {
+                rows = cached.rows; loaded = cached.loaded; hasMore = cached.hasMore
+                nextPage = cached.nextPage; fingerprints = cached.fingerprints
+            } else if (rows.isNotEmpty()) {
+                rows = emptyList(); loaded = false; hasMore = true; nextPage = 1; fingerprints = emptySet()
+            }
+            // 已有缓存时先播完弹出动画，再静默刷新：不出现转圈、不切换 busy，数据没变也不产生任何重组。
+            if (cached == null) {
+                load(true)
+            } else {
+                scope.launch {
+                    delay(450)
+                    if (current()) load(true, silent = true)
+                }
+            }
         } else { readJob?.cancel(); detail = null }
     }
     LaunchedEffect(show, identity, listState, channel) {

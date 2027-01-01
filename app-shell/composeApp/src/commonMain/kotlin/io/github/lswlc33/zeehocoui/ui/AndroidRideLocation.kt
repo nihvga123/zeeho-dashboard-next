@@ -118,7 +118,7 @@ internal fun ParkingAddressLine(
 
 /** Same parking content as the native root; only map rendering and OS intents cross the host port. */
 @Composable
-internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideLocationPage(source: AppState, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val host = LocalHistoryHostPort.current
     val repository = LocalAndroidRideRepository.current
     val scope = rememberCoroutineScope()
@@ -175,7 +175,7 @@ internal fun AndroidRideLocationPage(source: AppState, onBack: () -> Unit, modif
         topBar = {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                if (onBack != null) IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
                     Icon(COUIIcons.Back, stringResource(Res.string.parking_back))
                 }
                 SegmentButton(

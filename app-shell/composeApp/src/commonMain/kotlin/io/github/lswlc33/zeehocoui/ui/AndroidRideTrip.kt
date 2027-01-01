@@ -23,7 +23,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 @Composable
-internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideTripPage(date: String, rawKey: String, source: AppState, onBack: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     val load = rememberAndroidRideLoad(source, androidRideDayRequests(date))
     val state = load.state; val key = androidRideDecode(rawKey)
     val record = androidRideDate(date)?.let { androidRideTrips(state, it).firstOrNull { row -> androidRideTripKey(row) == key } }

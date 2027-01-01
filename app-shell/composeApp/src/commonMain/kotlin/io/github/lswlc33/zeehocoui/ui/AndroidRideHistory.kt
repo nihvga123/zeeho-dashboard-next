@@ -30,7 +30,7 @@ import org.jetbrains.compose.resources.stringResource
 import kotlin.math.ceil
 
 @Composable
-internal fun AndroidRideHistoryPage(source: AppState, onBack: () -> Unit, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+internal fun AndroidRideHistoryPage(source: AppState, onBack: (() -> Unit)? = null, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
     val today = androidRideToday(source)
     var month by remember { mutableStateOf(today.take(7)) }
     var view by remember { mutableIntStateOf(0) }
